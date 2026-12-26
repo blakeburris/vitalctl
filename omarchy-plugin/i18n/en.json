@@ -1,0 +1,9 @@
+{
+  "tooltip": "vitalctl Pod",
+  "offline": "Pod offline",
+  "openDashboard": "Open Dashboard",
+  "schedulePause": "Pause schedule",
+  "scheduleResume": "Resume schedule",
+  "powerOn": "On",
+  "powerOff": "Off"
+}

@@ -1,0 +1,163 @@
+-- vitalctl local health database
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS physiological_cycles (
+  cycle_start TEXT PRIMARY KEY,
+  cycle_end TEXT,
+  timezone TEXT,
+  recovery_score REAL,
+  resting_hr REAL,
+  hrv_ms REAL,
+  skin_temp_c REAL,
+  spo2 REAL,
+  day_strain REAL,
+  energy_cal REAL,
+  max_hr REAL,
+  avg_hr REAL,
+  sleep_onset TEXT,
+  wake_onset TEXT,
+  sleep_performance REAL,
+  respiratory_rate REAL,
+  asleep_min REAL,
+  in_bed_min REAL,
+  light_min REAL,
+  deep_min REAL,
+  rem_min REAL,
+  awake_min REAL,
+  sleep_need_min REAL,
+  sleep_debt_min REAL,
+  sleep_efficiency REAL,
+  sleep_consistency REAL,
+  imported_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sleeps (
+  id TEXT PRIMARY KEY,
+  cycle_start TEXT,
+  cycle_end TEXT,
+  timezone TEXT,
+  sleep_onset TEXT,
+  wake_onset TEXT,
+  sleep_performance REAL,
+  respiratory_rate REAL,
+  asleep_min REAL,
+  in_bed_min REAL,
+  light_min REAL,
+  deep_min REAL,
+  rem_min REAL,
+  awake_min REAL,
+  sleep_need_min REAL,
+  sleep_debt_min REAL,
+  sleep_efficiency REAL,
+  sleep_consistency REAL,
+  nap INTEGER NOT NULL DEFAULT 0,
+  imported_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workouts (
+  id TEXT PRIMARY KEY,
+  cycle_start TEXT,
+  cycle_end TEXT,
+  timezone TEXT,
+  workout_start TEXT,
+  workout_end TEXT,
+  duration_min REAL,
+  activity_name TEXT,
+  activity_strain REAL,
+  energy_cal REAL,
+  max_hr REAL,
+  avg_hr REAL,
+  hr_zone_1 REAL,
+  hr_zone_2 REAL,
+  hr_zone_3 REAL,
+  hr_zone_4 REAL,
+  hr_zone_5 REAL,
+  gps_enabled INTEGER,
+  imported_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS journal_entries (
+  id TEXT PRIMARY KEY,
+  cycle_start TEXT,
+  cycle_end TEXT,
+  timezone TEXT,
+  question_text TEXT NOT NULL,
+  answered_yes INTEGER,
+  notes TEXT,
+  imported_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS checklist_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS checklist_completions (
+  item_id INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  completed INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (item_id, date),
+  FOREIGN KEY (item_id) REFERENCES checklist_items(id)
+);
+
+CREATE TABLE IF NOT EXISTS schedule_profiles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS schedule_points (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id TEXT NOT NULL,
+  time TEXT NOT NULL,
+  level INTEGER NOT NULL,
+  label TEXT,
+  sort_order INTEGER NOT NULL,
+  FOREIGN KEY (profile_id) REFERENCES schedule_profiles(id)
+);
+
+CREATE TABLE IF NOT EXISTS schedule_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  paused INTEGER NOT NULL DEFAULT 0,
+  active_side TEXT NOT NULL DEFAULT 'solo',
+  last_applied_at TEXT,
+  last_applied_level INTEGER,
+  last_applied_profile TEXT,
+  last_applied_point TEXT
+);
+
+CREATE TABLE IF NOT EXISTS pod_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  powered INTEGER NOT NULL DEFAULT 0,
+  side TEXT NOT NULL DEFAULT 'solo',
+  level INTEGER NOT NULL DEFAULT 0,
+  adapter TEXT,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS pod_action_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  action TEXT NOT NULL,
+  side TEXT,
+  level INTEGER,
+  source TEXT,
+  ok INTEGER NOT NULL,
+  detail TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_sleeps_cycle ON sleeps(cycle_start);
+CREATE INDEX IF NOT EXISTS idx_workouts_start ON workouts(workout_start);
+CREATE INDEX IF NOT EXISTS idx_journal_cycle ON journal_entries(cycle_start);
+CREATE INDEX IF NOT EXISTS idx_completions_date ON checklist_completions(date);
+CREATE INDEX IF NOT EXISTS idx_pod_logs_at ON pod_action_logs(at);

@@ -1,0 +1,22 @@
+{
+  "name": "vitalctl",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first sleep and health hub for Linux and Omarchy",
+  "license": "MIT",
+  "workspaces": [
+    "core",
+    "web"
+  ],
+  "scripts": {
+    "build": "npm run build -w core && npm run build -w web",
+    "test": "npm run test -w core",
+    "demo": "node scripts/demo.mjs",
+    "start": "npm run start -w core",
+    "generate:demo": "node scripts/generate-demo-csv.mjs",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
