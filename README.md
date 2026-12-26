@@ -27,7 +27,7 @@ npm run build
 npm start
 ```
 
-Open [http://127.0.0.1:4789](http://127.0.0.1:4789).
+Open [http://127.0.0.1:4789/vitalctl](http://127.0.0.1:4789/vitalctl). `/` redirects there, and the older `/mattress`, `/checklist`, and `/biometrics` paths redirect to the matching `/vitalctl` routes.
 
 For a full install with a user systemd service and the Omarchy plugin:
 
@@ -44,7 +44,7 @@ npm install
 npm run demo
 ```
 
-Then open [http://127.0.0.1:4789](http://127.0.0.1:4789). The mock adapter accepts power, temperature, side, schedule, checklist, and MCP actions.
+Then open [http://127.0.0.1:4789/vitalctl](http://127.0.0.1:4789/vitalctl). The mock adapter accepts power, temperature, side, schedule, checklist, and MCP actions.
 
 Demo data lives in `demo/` and contains no real user records.
 
@@ -78,7 +78,7 @@ export VITALCTL_PORT=4789
 npm start
 ```
 
-3. On the phone, open `http://<tailscale-ip>:4789`.
+3. On the phone, open `http://<tailscale-ip>:4789/vitalctl`.
 4. Use the browser menu to Add to Home Screen.
 
 Keep this bind on a private Tailscale or LAN address. The API has no login because it is a local-first tool.
@@ -143,7 +143,7 @@ The importer is idempotent. Override the directory with `VITALCTL_WHOOP_DIR`. In
 
 ## Omarchy plugin
 
-`install.sh` links `omarchy-plugin/` into `~/.config/omarchy/plugins/vitalctl.pod`. The bar pill reads `status.json` and stays cheap. The click card can nudge temperature, toggle power, pause the overnight curve, and open the dashboard.
+`install.sh` links `omarchy-plugin/` into `~/.config/omarchy/plugins/vitalctl.pod`. The bar pill reads `status.json`, shows the vitalctl brand icon, and stays cheap. The click card can nudge temperature, toggle power, pause the overnight curve, and open the dashboard at `/vitalctl`.
 
 ## Phase 2: Free Sleep
 

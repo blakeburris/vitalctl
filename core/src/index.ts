@@ -9,6 +9,7 @@ async function main(): Promise<void> {
   const started = await startServer(runtime);
   const url = `http://${config.host}:${config.port}`;
   console.log(`vitalctl listening on ${url}`);
+  console.log(`dashboard=${url}/vitalctl`);
   console.log(`adapter=${config.adapter} demo=${config.demo} db=${config.dbPath}`);
   console.log(`whoop=${config.whoopDir}`);
   console.log(`status=${config.statusFile}`);

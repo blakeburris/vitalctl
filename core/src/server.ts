@@ -223,18 +223,40 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     });
   }
 
+  const portalBase = "/vitalctl";
+  app.get(["/", "/mattress", "/mattress/"], (_req, res) => {
+    res.redirect(302, portalBase);
+  });
+  app.get(["/checklist", "/checklist/"], (_req, res) => {
+    res.redirect(302, `${portalBase}/checklist`);
+  });
+  app.get(["/biometrics", "/biometrics/"], (_req, res) => {
+    res.redirect(302, `${portalBase}/biometrics`);
+  });
+
   const webDist = runtime.config.webDist;
+  const sendPortal = (_req: Request, res: Response) => {
+    res.sendFile(path.join(webDist, "index.html"));
+  };
+
   if (fs.existsSync(webDist)) {
-    app.use(express.static(webDist));
-    app.get("*", (req, res, next) => {
+    app.use(portalBase, express.static(webDist, { index: false, redirect: false }));
+    app.get([portalBase, `${portalBase}/`], sendPortal);
+    app.get(`${portalBase}/*`, (req, res, next) => {
       if (req.path.startsWith("/api") || req.path.startsWith("/mcp")) {
         next();
         return;
       }
-      res.sendFile(path.join(webDist, "index.html"));
+      const relative = req.path.slice(portalBase.length);
+      const filePath = path.join(webDist, relative);
+      if (relative && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        res.sendFile(filePath);
+        return;
+      }
+      sendPortal(req, res);
     });
   } else {
-    app.get("/", (_req, res) => {
+    app.get([portalBase, `${portalBase}/`, `${portalBase}/*`], (_req, res) => {
       res
         .status(200)
         .type("text")

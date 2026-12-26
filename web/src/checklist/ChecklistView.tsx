@@ -53,7 +53,7 @@ export default function ChecklistView() {
         </div>
         <ul className="checklist">
           {items.map((item, index) => (
-            <li key={item.id}>
+            <li key={item.id} className={item.completed ? "done" : ""}>
               <label>
                 <input
                   type="checkbox"

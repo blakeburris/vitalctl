@@ -51,7 +51,7 @@ ln -sfn "${ROOT}/omarchy-plugin" "${PLUGIN_DIR}/${PLUGIN_ID}"
 
 echo
 echo "vitalctl is installed."
-echo "Dashboard: http://127.0.0.1:4789"
+echo "Dashboard: http://127.0.0.1:4789/vitalctl"
 echo "Service: systemctl --user status vitalctl"
 echo "Omarchy plugin linked at ${PLUGIN_DIR}/${PLUGIN_ID}"
 echo "Enable the bar widget with: omarchy plugin enable ${PLUGIN_ID}"

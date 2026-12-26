@@ -6,6 +6,7 @@
   "author": "vitalctl contributors",
   "license": "MIT",
   "description": "Eight Sleep Pod temperature and overnight schedule controls for the Omarchy bar.",
+  "icon": "icon.svg",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "BarWidget.qml" },
   "barWidget": {
@@ -13,6 +14,7 @@
     "description": "Shows Pod temperature from local status.json and opens a control card.",
     "category": "Tools",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "right",
+    "icon": "icon.svg"
   }
 }

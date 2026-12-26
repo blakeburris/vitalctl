@@ -12,6 +12,16 @@ import {
   BarChart,
 } from "recharts";
 import { api, type CorrelationRow, type TrendPoint, type WorkoutPoint } from "../api";
+import ChartTooltip from "../charts/ChartTooltip";
+
+const tooltipProps = {
+  content: <ChartTooltip />,
+  allowEscapeViewBox: { x: true, y: true },
+  wrapperStyle: { zIndex: 40, outline: "none", pointerEvents: "none" as const },
+  offset: 16,
+  isAnimationActive: false,
+  cursor: { stroke: "rgba(232,237,245,0.18)", strokeWidth: 1 },
+};
 
 export default function BiometricsView() {
   const [trends, setTrends] = useState<TrendPoint[]>([]);
@@ -40,32 +50,34 @@ export default function BiometricsView() {
   return (
     <div className="stack">
       <section className="card">
-        <h1>Biometrics and WHOOP history</h1>
+        <div className="card-head">
+          <h1>Biometrics and WHOOP history</h1>
+        </div>
         {error ? <p className="error">{error}</p> : null}
         <p className="muted">Local archive from imported WHOOP CSV exports. Demo mode uses synthetic nights only.</p>
       </section>
       <section className="card chart-card">
         <h2>HRV and resting heart rate</h2>
         <ChartFrame>
-          <LineChart data={trends}>
+          <LineChart data={trends} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
             <CartesianGrid stroke="#2a3140" />
             <XAxis dataKey="date" tick={{ fill: "#9aa3b2", fontSize: 11 }} />
             <YAxis tick={{ fill: "#9aa3b2", fontSize: 11 }} />
-            <Tooltip />
+            <Tooltip {...tooltipProps} />
             <Legend />
-            <Line type="monotone" dataKey="hrv" name="HRV ms" stroke="#7ec8c3" dot={false} />
-            <Line type="monotone" dataKey="rhr" name="RHR bpm" stroke="#d7a15a" dot={false} />
+            <Line type="monotone" dataKey="hrv" name="HRV ms" stroke="#7ec8c3" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="rhr" name="RHR bpm" stroke="#d7a15a" dot={false} strokeWidth={2.2} />
           </LineChart>
         </ChartFrame>
       </section>
       <section className="card chart-card">
         <h2>Sleep duration and stages</h2>
         <ChartFrame>
-          <BarChart data={sleepStages}>
+          <BarChart data={sleepStages} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
             <CartesianGrid stroke="#2a3140" />
             <XAxis dataKey="date" tick={{ fill: "#9aa3b2", fontSize: 11 }} />
             <YAxis tick={{ fill: "#9aa3b2", fontSize: 11 }} />
-            <Tooltip />
+            <Tooltip {...tooltipProps} />
             <Legend />
             <Bar dataKey="deep" stackId="sleep" fill="#6d8bff" name="Deep" />
             <Bar dataKey="rem" stackId="sleep" fill="#7ec8c3" name="REM" />
@@ -77,13 +89,14 @@ export default function BiometricsView() {
       <section className="card chart-card">
         <h2>Workouts and strain</h2>
         <ChartFrame>
-          <LineChart data={trends}>
+          <LineChart data={trends} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
             <CartesianGrid stroke="#2a3140" />
             <XAxis dataKey="date" tick={{ fill: "#9aa3b2", fontSize: 11 }} />
             <YAxis tick={{ fill: "#9aa3b2", fontSize: 11 }} />
-            <Tooltip />
-            <Line type="monotone" dataKey="strain" name="Day strain" stroke="#f0c27a" dot={false} />
-            <Line type="monotone" dataKey="recovery" name="Recovery %" stroke="#9ad29a" dot={false} />
+            <Tooltip {...tooltipProps} />
+            <Legend />
+            <Line type="monotone" dataKey="strain" name="Day strain" stroke="#f0c27a" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="recovery" name="Recovery %" stroke="#9ad29a" dot={false} strokeWidth={2.2} />
           </LineChart>
         </ChartFrame>
         <ul className="workout-list">
@@ -114,7 +127,7 @@ export default function BiometricsView() {
 function ChartFrame({ children }: { children: ReactElement }) {
   return (
     <div className="chart-frame">
-      <ResponsiveContainer width="100%" height={280}>
+      <ResponsiveContainer width="100%" height={300}>
         {children}
       </ResponsiveContainer>
     </div>

@@ -73,4 +73,49 @@ describe("HTTP API", () => {
     const listed = (await mcp.json()) as { result: { tools: unknown[] } };
     expect(listed.result.tools.length).toBe(8);
   });
+
+  it("redirects the portal to /vitalctl and keeps /api available", async () => {
+    const { db, dir } = openTestDb();
+    closeDb = () => db.close();
+    const webDist = path.join(dir, "web");
+    fs.mkdirSync(webDist, { recursive: true });
+    fs.writeFileSync(path.join(webDist, "index.html"), "<!doctype html><title>vitalctl portal</title>");
+    fs.writeFileSync(path.join(webDist, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+    const config = testConfig(dir, { port: 0, webDist });
+    const runtime = testRuntime(db, config);
+    started = await startServer(runtime);
+    const address = started.server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("server did not bind");
+    }
+    const base = `http://127.0.0.1:${address.port}`;
+
+    const root = await fetch(`${base}/`, { redirect: "manual" });
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/vitalctl");
+
+    const legacyMattress = await fetch(`${base}/mattress`, { redirect: "manual" });
+    expect(legacyMattress.status).toBe(302);
+    expect(legacyMattress.headers.get("location")).toBe("/vitalctl");
+
+    const legacyChecklist = await fetch(`${base}/checklist`, { redirect: "manual" });
+    expect(legacyChecklist.headers.get("location")).toBe("/vitalctl/checklist");
+
+    const legacyBiometrics = await fetch(`${base}/biometrics`, { redirect: "manual" });
+    expect(legacyBiometrics.headers.get("location")).toBe("/vitalctl/biometrics");
+
+    const portal = await fetch(`${base}/vitalctl`);
+    expect(portal.ok).toBe(true);
+    expect(await portal.text()).toContain("vitalctl portal");
+
+    const checklist = await fetch(`${base}/vitalctl/checklist`);
+    expect(checklist.ok).toBe(true);
+    expect(await checklist.text()).toContain("vitalctl portal");
+
+    const icon = await fetch(`${base}/vitalctl/favicon.svg`);
+    expect(icon.ok).toBe(true);
+
+    const health = await fetch(`${base}/api/health`);
+    expect(health.ok).toBe(true);
+  });
 });

@@ -38,13 +38,26 @@ Item {
       width: parent.width
       spacing: Style.space(8)
 
-      Text {
-        textFormat: Text.PlainText
-        text: "vitalctl Pod"
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.subtitle
-        font.bold: true
+      Row {
+        spacing: Style.space(8)
+        Image {
+          width: 22
+          height: 22
+          source: Qt.resolvedUrl("icon.svg")
+          sourceSize.width: 64
+          sourceSize.height: 64
+          fillMode: Image.PreserveAspectFit
+          anchors.verticalCenter: parent.verticalCenter
+        }
+        Text {
+          textFormat: Text.PlainText
+          text: "vitalctl Pod"
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
+          anchors.verticalCenter: parent.verticalCenter
+        }
       }
 
       Text {
@@ -88,7 +101,7 @@ Item {
 
       Button {
         text: "Open Dashboard"
-        onClicked: Qt.openUrlExternally("http://127.0.0.1:4789/")
+        onClicked: Qt.openUrlExternally("http://127.0.0.1:4789/vitalctl")
       }
     }
   }
