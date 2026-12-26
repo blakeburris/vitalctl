@@ -71,15 +71,29 @@ BarWidget {
     onTriggered: root.reloadStatus()
   }
 
-  WidgetButton {
+  BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.powered ? ((root.level > 0 ? "+" : "") + root.level) : "off"
-    tooltipText: root.statusError ? root.statusError : ("Pod " + root.side + " " + button.text)
+    labelText: root.powered ? ((root.level > 0 ? "+" : "") + root.level) : "off"
+    tooltipText: root.statusError ? root.statusError : ("Pod " + root.side + " " + button.labelText)
     active: root.powered
+    iconComponent: brandIcon
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton) root.popupOpen = !root.popupOpen
+    }
+  }
+
+  Component {
+    id: brandIcon
+    Image {
+      width: 16
+      height: 16
+      source: Qt.resolvedUrl("icon.svg")
+      sourceSize.width: 64
+      sourceSize.height: 64
+      fillMode: Image.PreserveAspectFit
+      smooth: true
     }
   }
 
