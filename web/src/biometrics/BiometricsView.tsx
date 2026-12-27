@@ -60,13 +60,13 @@ export default function BiometricsView() {
         <h2>HRV and resting heart rate</h2>
         <ChartFrame>
           <LineChart data={trends} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
-            <CartesianGrid stroke="#2a3140" />
-            <XAxis dataKey="date" tick={{ fill: "#9aa3b2", fontSize: 11 }} />
-            <YAxis tick={{ fill: "#9aa3b2", fontSize: 11 }} />
+            <CartesianGrid stroke="#1e293b" />
+            <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+            <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
             <Tooltip {...tooltipProps} />
             <Legend />
-            <Line type="monotone" dataKey="hrv" name="HRV ms" stroke="#7ec8c3" dot={false} strokeWidth={2.2} />
-            <Line type="monotone" dataKey="rhr" name="RHR bpm" stroke="#d7a15a" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="hrv" name="HRV ms" stroke="#22d3ee" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="rhr" name="RHR bpm" stroke="#fb7185" dot={false} strokeWidth={2.2} />
           </LineChart>
         </ChartFrame>
       </section>
@@ -74,15 +74,15 @@ export default function BiometricsView() {
         <h2>Sleep duration and stages</h2>
         <ChartFrame>
           <BarChart data={sleepStages} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
-            <CartesianGrid stroke="#2a3140" />
-            <XAxis dataKey="date" tick={{ fill: "#9aa3b2", fontSize: 11 }} />
-            <YAxis tick={{ fill: "#9aa3b2", fontSize: 11 }} />
+            <CartesianGrid stroke="#1e293b" />
+            <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+            <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
             <Tooltip {...tooltipProps} />
             <Legend />
-            <Bar dataKey="deep" stackId="sleep" fill="#6d8bff" name="Deep" />
-            <Bar dataKey="rem" stackId="sleep" fill="#7ec8c3" name="REM" />
-            <Bar dataKey="light" stackId="sleep" fill="#d7a15a" name="Light" />
-            <Bar dataKey="awake" stackId="sleep" fill="#8b5e5e" name="Awake" />
+            <Bar dataKey="deep" stackId="sleep" fill="#818cf8" name="Deep" />
+            <Bar dataKey="rem" stackId="sleep" fill="#22d3ee" name="REM" />
+            <Bar dataKey="light" stackId="sleep" fill="#38bdf8" name="Light" />
+            <Bar dataKey="awake" stackId="sleep" fill="#fb7185" name="Awake" />
           </BarChart>
         </ChartFrame>
       </section>
@@ -90,13 +90,13 @@ export default function BiometricsView() {
         <h2>Workouts and strain</h2>
         <ChartFrame>
           <LineChart data={trends} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
-            <CartesianGrid stroke="#2a3140" />
-            <XAxis dataKey="date" tick={{ fill: "#9aa3b2", fontSize: 11 }} />
-            <YAxis tick={{ fill: "#9aa3b2", fontSize: 11 }} />
+            <CartesianGrid stroke="#1e293b" />
+            <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+            <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
             <Tooltip {...tooltipProps} />
             <Legend />
-            <Line type="monotone" dataKey="strain" name="Day strain" stroke="#f0c27a" dot={false} strokeWidth={2.2} />
-            <Line type="monotone" dataKey="recovery" name="Recovery %" stroke="#9ad29a" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="strain" name="Day strain" stroke="#fb7185" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="recovery" name="Recovery %" stroke="#34d399" dot={false} strokeWidth={2.2} />
           </LineChart>
         </ChartFrame>
         <ul className="workout-list">
