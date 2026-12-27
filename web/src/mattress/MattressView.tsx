@@ -180,6 +180,12 @@ export default function MattressView({
   );
 }
 
+function curvePointColor(level: number): string {
+  if (level <= -8) return "#22d3ee";
+  if (level >= 8) return "#fb7185";
+  return "#818cf8";
+}
+
 function formatClock(time: string): string {
   const [hours, minutes] = time.split(":").map(Number);
   const suffix = hours >= 12 ? "PM" : "AM";
@@ -223,24 +229,26 @@ function CurveChart({ points }: { points: SchedulePoint[] }) {
     >
       <defs>
         <linearGradient id="curve-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#e0b06a" stopOpacity="0.38" />
-          <stop offset="100%" stopColor="#7ee7df" stopOpacity="0.04" />
+          <stop offset="0%" stopColor="#fb7185" stopOpacity="0.28" />
+          <stop offset="50%" stopColor="#818cf8" stopOpacity="0.12" />
+          <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.08" />
         </linearGradient>
-        <linearGradient id="curve-stroke" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#e0b06a" />
-          <stop offset="100%" stopColor="#7ee7df" />
+        <linearGradient id="curve-stroke" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fb7185" />
+          <stop offset="50%" stopColor="#818cf8" />
+          <stop offset="100%" stopColor="#22d3ee" />
         </linearGradient>
       </defs>
       {[100, 0, -100].map((level) => {
         const y = plot.top + ((100 - level) / 200) * (plot.bottom - plot.top);
         return (
           <g key={level}>
-            <line x1={plot.left} y1={y} x2={plot.right} y2={y} stroke={level === 0 ? "#3b4658" : "#243040"} />
-            <text x={8} y={y + 4} fill="#93a0b3" fontSize="11">{level > 0 ? `+${level}` : level}</text>
+            <line x1={plot.left} y1={y} x2={plot.right} y2={y} stroke={level === 0 ? "#334155" : "#1e293b"} />
+            <text x={8} y={y + 4} fill="#94a3b8" fontSize="11">{level > 0 ? `+${level}` : level}</text>
           </g>
         );
       })}
-      <line x1={plot.left} y1={zeroY} x2={plot.right} y2={zeroY} stroke="#4a5870" strokeDasharray="4 5" />
+      <line x1={plot.left} y1={zeroY} x2={plot.right} y2={zeroY} stroke="#475569" strokeDasharray="4 5" />
       {area ? <path d={area} fill="url(#curve-fill)" /> : null}
       {line ? <path d={line} fill="none" stroke="url(#curve-stroke)" strokeWidth="3.2" strokeLinejoin="round" /> : null}
       {coords.map((c, index) => (
@@ -248,12 +256,12 @@ function CurveChart({ points }: { points: SchedulePoint[] }) {
           key={`${c.point.time}-${c.point.level}-${index}`}
           onMouseEnter={() => setActive(index)}
         >
-          <circle cx={c.x} cy={c.y} r={active === index ? 8 : 5.5} fill="#0d1218" stroke="#7ee7df" strokeWidth="2.4" />
+          <circle cx={c.x} cy={c.y} r={active === index ? 8 : 5.5} fill="#0d1117" stroke={curvePointColor(c.point.level)} strokeWidth="2.4" />
           <text
             x={c.x}
             y={c.point.level < 0 ? Math.min(height - 10, c.y + 20) : Math.max(14, c.y - 14)}
             textAnchor="middle"
-            fill="#d5deea"
+            fill="#e2e8f0"
             fontSize="11"
           >
             {formatClock(c.point.time)}
@@ -262,8 +270,8 @@ function CurveChart({ points }: { points: SchedulePoint[] }) {
       ))}
       {hover ? (
         <g>
-          <rect x={Math.min(width - 132, Math.max(8, hover.x - 58))} y={Math.max(8, hover.y - 46)} width="116" height="28" rx="8" fill="#121821" stroke="#2d394b" />
-          <text x={Math.min(width - 74, Math.max(66, hover.x))} y={Math.max(26, hover.y - 27)} textAnchor="middle" fill="#f4f7fb" fontSize="11">
+          <rect x={Math.min(width - 132, Math.max(8, hover.x - 58))} y={Math.max(8, hover.y - 46)} width="116" height="28" rx="8" fill="#131922" stroke="rgba(255,255,255,0.14)" />
+          <text x={Math.min(width - 74, Math.max(66, hover.x))} y={Math.max(26, hover.y - 27)} textAnchor="middle" fill="#f8fafc" fontSize="11">
             {formatClock(hover.point.time)} · {hover.point.level > 0 ? `+${hover.point.level}` : hover.point.level}
           </text>
         </g>
