@@ -11,6 +11,7 @@ import {
 import {
   addItem,
   archiveItem,
+  getChecklistHistory,
   getCorrelations,
   getDayChecklist,
   getSummary,
@@ -251,7 +252,18 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
         items: getDayChecklist(runtime.db, date),
         summary: getSummary(runtime.db, date),
         catalog: listItems(runtime.db, req.query.archived === "1"),
+        history: getChecklistHistory(runtime.db, todayLocal(), 30),
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/checklist/history", (req, res, next) => {
+    try {
+      const days = parseDaysParam(req.query.days, 30);
+      const endDate = String(req.query.endDate || todayLocal());
+      res.json(getChecklistHistory(runtime.db, endDate, days || 30));
     } catch (error) {
       next(error);
     }
@@ -314,6 +326,7 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
         date,
         items: getDayChecklist(runtime.db, date),
         summary: getSummary(runtime.db, date),
+        history: getChecklistHistory(runtime.db, todayLocal(), 30),
       });
     } catch (error) {
       next(error);

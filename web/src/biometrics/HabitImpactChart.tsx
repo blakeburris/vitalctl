@@ -92,6 +92,9 @@ export default function HabitImpactChart({ rows }: { rows: CorrelationRow[] }) {
               <div className="diverging-meta">
                 <div className="diverging-title">
                   <strong>{row.name}</strong>
+                  {row.source === "whoop-journal" ? (
+                    <span className="source-pill">WHOOP journal</span>
+                  ) : null}
                   <span className={`confidence-pill tone-${confidence.tone}`}>
                     {confidence.label}
                   </span>

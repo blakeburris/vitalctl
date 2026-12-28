@@ -21,9 +21,17 @@ export interface ChecklistSummary {
   streak: number;
 }
 
+export interface ChecklistHistoryDay {
+  date: string;
+  completed: number;
+  total: number;
+  rate: number;
+}
+
 export interface CorrelationRow {
   itemId: number;
   name: string;
+  source?: "checklist" | "whoop-journal";
   daysOn: number;
   daysOff: number;
   recoveryOn: number | null;
@@ -197,30 +205,73 @@ function computeStreak(db: HealthDb, date: string): number {
   return streak;
 }
 
+export function getChecklistHistory(
+  db: HealthDb,
+  endDate = todayLocal(),
+  days = 30,
+): ChecklistHistoryDay[] {
+  assertDate(endDate);
+  const count = Number.isFinite(days) ? Math.max(1, Math.min(365, Math.floor(days))) : 30;
+  const items = listItems(db);
+  const activeIds = new Set(items.map((item) => item.id));
+  const startDate = shiftDate(endDate, -(count - 1));
+
+  const rows = db.all<{ item_id: number; date: string }>(
+    "SELECT item_id, date FROM checklist_completions WHERE completed = 1 AND date >= ? AND date <= ?",
+    [startDate, endDate],
+  );
+  const doneByDate = new Map<string, number>();
+  for (const row of rows) {
+    if (!activeIds.has(row.item_id)) continue;
+    doneByDate.set(row.date, (doneByDate.get(row.date) ?? 0) + 1);
+  }
+
+  const total = items.length;
+  const history: ChecklistHistoryDay[] = [];
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const day = shiftDate(endDate, -i);
+    const completed = doneByDate.get(day) ?? 0;
+    history.push({
+      date: day,
+      completed,
+      total,
+      rate: total === 0 ? 0 : Math.min(1, completed / total),
+    });
+  }
+  return history;
+}
+
 export function getCorrelations(db: HealthDb): CorrelationRow[] {
   const items = listItems(db);
   const cycles = db.all<{
+    cycle_start: string;
     cycle_end: string | null;
     wake_onset: string | null;
     recovery_score: number | null;
     hrv_ms: number | null;
     asleep_min: number | null;
   }>(
-    "SELECT cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min FROM physiological_cycles",
+    "SELECT cycle_start, cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min FROM physiological_cycles",
   );
 
   const metricsByDate = new Map<
     string,
     { recovery: number | null; hrv: number | null; sleep: number | null }
   >();
+  const metricsByCycleStart = new Map<
+    string,
+    { recovery: number | null; hrv: number | null; sleep: number | null }
+  >();
   for (const cycle of cycles) {
-    const date = dateFromStamp(cycle.wake_onset || cycle.cycle_end);
-    if (!date) continue;
-    metricsByDate.set(date, {
+    const metric = {
       recovery: cycle.recovery_score,
       hrv: cycle.hrv_ms,
       sleep: cycle.asleep_min,
-    });
+    };
+    metricsByCycleStart.set(cycle.cycle_start, metric);
+    const date = dateFromStamp(cycle.wake_onset || cycle.cycle_end);
+    if (!date) continue;
+    metricsByDate.set(date, metric);
   }
 
   const allCompletions = db.all<{ item_id: number; date: string; completed: number }>(
@@ -238,7 +289,7 @@ export function getCorrelations(db: HealthDb): CorrelationRow[] {
     map.set(row.date, row.completed);
   }
 
-  return items.map((item) => {
+  const checklistRows: CorrelationRow[] = items.map((item) => {
     const itemMap = completionByItem.get(item.id);
     const on = { nights: 0, recovery: [] as number[], hrv: [] as number[], sleep: [] as number[] };
     const off = { nights: 0, recovery: [] as number[], hrv: [] as number[], sleep: [] as number[] };
@@ -264,6 +315,7 @@ export function getCorrelations(db: HealthDb): CorrelationRow[] {
     return {
       itemId: item.id,
       name: item.name,
+      source: "checklist",
       daysOn: on.nights,
       daysOff: off.nights,
       recoveryOn,
@@ -277,6 +329,79 @@ export function getCorrelations(db: HealthDb): CorrelationRow[] {
       sleepMinDelta: delta(sleepMinOn, sleepMinOff),
     };
   });
+
+  // Auto-surface historical WHOOP journal entries so correlations work on day 1.
+  const journalRows = db.all<{
+    cycle_start: string | null;
+    cycle_end: string | null;
+    question_text: string;
+    answered_yes: number | null;
+  }>(
+    "SELECT cycle_start, cycle_end, question_text, answered_yes FROM journal_entries WHERE answered_yes IS NOT NULL",
+  );
+
+  const checklistNames = new Set(items.map((item) => item.name.trim().toLowerCase()));
+  const journalBuckets = new Map<
+    string,
+    {
+      on: { nights: number; recovery: number[]; hrv: number[]; sleep: number[] };
+      off: { nights: number; recovery: number[]; hrv: number[]; sleep: number[] };
+    }
+  >();
+
+  for (const entry of journalRows) {
+    const q = entry.question_text.trim();
+    if (!q || checklistNames.has(q.toLowerCase())) continue;
+    const metrics =
+      (entry.cycle_start ? metricsByCycleStart.get(entry.cycle_start) : undefined) ??
+      (dateFromStamp(entry.cycle_end) ? metricsByDate.get(dateFromStamp(entry.cycle_end)!) : undefined);
+    if (!metrics) continue;
+
+    let group = journalBuckets.get(q);
+    if (!group) {
+      group = {
+        on: { nights: 0, recovery: [], hrv: [], sleep: [] },
+        off: { nights: 0, recovery: [], hrv: [], sleep: [] },
+      };
+      journalBuckets.set(q, group);
+    }
+    const bucket = entry.answered_yes === 1 ? group.on : group.off;
+    bucket.nights += 1;
+    if (metrics.recovery !== null) bucket.recovery.push(metrics.recovery);
+    if (metrics.hrv !== null) bucket.hrv.push(metrics.hrv);
+    if (metrics.sleep !== null) bucket.sleep.push(metrics.sleep);
+  }
+
+  let syntheticId = -1;
+  const journalCorrelations: CorrelationRow[] = [];
+  for (const [name, group] of journalBuckets) {
+    if (group.on.nights === 0 && group.off.nights === 0) continue;
+    const recoveryOn = avg(group.on.recovery);
+    const recoveryOff = avg(group.off.recovery);
+    const hrvOn = avg(group.on.hrv);
+    const hrvOff = avg(group.off.hrv);
+    const sleepMinOn = avg(group.on.sleep);
+    const sleepMinOff = avg(group.off.sleep);
+
+    journalCorrelations.push({
+      itemId: syntheticId--,
+      name,
+      source: "whoop-journal",
+      daysOn: group.on.nights,
+      daysOff: group.off.nights,
+      recoveryOn,
+      recoveryOff,
+      recoveryDelta: delta(recoveryOn, recoveryOff),
+      hrvOn,
+      hrvOff,
+      hrvDelta: delta(hrvOn, hrvOff),
+      sleepMinOn,
+      sleepMinOff,
+      sleepMinDelta: delta(sleepMinOn, sleepMinOff),
+    });
+  }
+
+  return [...checklistRows, ...journalCorrelations];
 }
 
 function avg(values: number[]): number | null {
