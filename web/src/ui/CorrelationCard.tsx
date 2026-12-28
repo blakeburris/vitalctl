@@ -12,7 +12,12 @@ export default function CorrelationCard({ row }: { row: CorrelationRow }) {
   return (
     <article className="corr-card">
       <div className="corr-head">
-        <h3>{row.name}</h3>
+        <div className="corr-title-group">
+          <h3>{row.name}</h3>
+          {row.source === "whoop-journal" ? (
+            <span className="source-pill">WHOOP journal</span>
+          ) : null}
+        </div>
         <span className="corr-sample">
           {noData ? "No matched nights" : `${row.daysOn} on · ${row.daysOff} off`}
         </span>

@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Pencil,
@@ -87,14 +88,21 @@ export default function ChecklistView() {
       );
       const nextCompleted = nextItems.filter((entry) => entry.completed).length;
       const total = nextItems.length;
+      const nextRate = total === 0 ? 0 : nextCompleted / total;
+      const nextHistory = prevData.history?.map((day) =>
+        day.date === date
+          ? { ...day, completed: nextCompleted, total, rate: nextRate }
+          : day,
+      );
       setData({
         ...prevData,
         items: nextItems,
         summary: {
           ...prevData.summary,
           completed: nextCompleted,
-          rate: total === 0 ? 0 : nextCompleted / total,
+          rate: nextRate,
         },
+        history: nextHistory,
       });
     }
     setError(null);
@@ -102,7 +110,12 @@ export default function ChecklistView() {
       const res = await api.complete(item.id, date, completed);
       setData((current) =>
         current
-          ? { ...current, items: res.items, summary: res.summary }
+          ? {
+              ...current,
+              items: res.items,
+              summary: res.summary,
+              history: res.history ?? current.history,
+            }
           : { ...res, catalog: res.items },
       );
       void api.correlations().then(setCorrelations).catch(() => undefined);
@@ -130,6 +143,11 @@ export default function ChecklistView() {
   const today = todayLocal();
   const isToday = date === today;
   const items = data?.items ?? [];
+  const history = data?.history ?? [];
+  const allDone =
+    !loading &&
+    (data?.summary.total ?? 0) > 0 &&
+    data?.summary.completed === data?.summary.total;
   const archivedItems = (data?.catalog ?? []).filter((item) => Boolean(item.archived));
 
   return (
@@ -217,6 +235,59 @@ export default function ChecklistView() {
             <span>Day streak</span>
           </div>
         </div>
+
+        {/* Interactive 30-day completion heatmap strip */}
+        {history.length > 0 ? (
+          <div className="heatmap-section" aria-label="Last 30 days completion">
+            <div className="heatmap-head">
+              <span className="field-label">30-day consistency</span>
+              <span className="muted">Tap any day to jump</span>
+            </div>
+            <div className="heatmap-strip" role="list">
+              {history.map((day) => {
+                const bucket =
+                  day.rate >= 1
+                    ? "lvl-4"
+                    : day.rate >= 0.7
+                      ? "lvl-3"
+                      : day.rate >= 0.35
+                        ? "lvl-2"
+                        : day.rate > 0
+                          ? "lvl-1"
+                          : "lvl-0";
+                const selected = day.date === date;
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    role="listitem"
+                    className={`heatmap-cell ${bucket} ${selected ? "is-selected" : ""}`}
+                    aria-label={`${day.date}: ${day.completed} of ${day.total} complete`}
+                    aria-pressed={selected}
+                    title={`${day.date} · ${day.completed}/${day.total} (${Math.round(day.rate * 100)}%)`}
+                    onClick={() => setDate(day.date)}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {allDone ? (
+          <div className="complete-banner" role="status">
+            <CheckCircle2 {...compactIcon} />
+            <div>
+              <strong>
+                {isToday ? "All habits complete tonight" : `100% complete on ${date}`}
+              </strong>
+              <p className="muted">
+                {data && data.summary.streak > 1
+                  ? `${data.summary.streak}-day streak active.`
+                  : "Every active habit checked off."}
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         {!loading && items.length === 0 ? (
           <div className="empty-state">

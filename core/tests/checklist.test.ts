@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addItem,
   archiveItem,
+  getChecklistHistory,
   getCorrelations,
   getDayChecklist,
   getSummary,
@@ -122,6 +123,52 @@ describe("checklist CRUD and correlations", () => {
     ]);
     setCompletion(db, created.id, "2026-12-02", true);
     expect(getSummary(db, "2026-12-02").streak).toBe(2);
+    db.close();
+  });
+
+  it("returns 30-day checklist history and surfaces WHOOP journal entries on day 1", () => {
+    const { db } = openTestDb();
+    const items = getDayChecklist(db, "2026-12-10");
+    setCompletion(db, items[0].id, "2026-12-10", true);
+    setCompletion(db, items[1].id, "2026-12-10", true);
+    const history = getChecklistHistory(db, "2026-12-10", 30);
+    expect(history.length).toBe(30);
+    const last = history.at(-1)!;
+    expect(last.date).toBe("2026-12-10");
+    expect(last.completed).toBe(2);
+    expect(last.total).toBe(items.length);
+
+    db.run(
+      `INSERT INTO physiological_cycles (
+        cycle_start, cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min, imported_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ["2026-12-01 22:00:00", "2026-12-02 07:00:00", "2026-12-02 06:30:00", 88, 76, 460, "now"],
+    );
+    db.run(
+      `INSERT INTO physiological_cycles (
+        cycle_start, cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min, imported_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ["2026-12-02 22:00:00", "2026-12-03 07:00:00", "2026-12-03 06:30:00", 52, 48, 390, "now"],
+    );
+    db.run(
+      `INSERT INTO journal_entries (
+        id, cycle_start, cycle_end, question_text, answered_yes, imported_at
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+      ["j1", "2026-12-01 22:00:00", "2026-12-02 07:00:00", "Read in bed", 1, "now"],
+    );
+    db.run(
+      `INSERT INTO journal_entries (
+        id, cycle_start, cycle_end, question_text, answered_yes, imported_at
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+      ["j2", "2026-12-02 22:00:00", "2026-12-03 07:00:00", "Read in bed", 0, "now"],
+    );
+
+    const corrs = getCorrelations(db);
+    const journalRow = corrs.find((row) => row.name === "Read in bed");
+    expect(journalRow?.source).toBe("whoop-journal");
+    expect(journalRow?.recoveryDelta).toBe(36);
+    expect(journalRow?.daysOn).toBe(1);
+    expect(journalRow?.daysOff).toBe(1);
     db.close();
   });
 });

@@ -2032,6 +2032,167 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   flex-shrink: 0;
 }
 
+/* ——— Closed-loop ritual: 30-day heatmap, 100% completion, WHOOP journal badge, bedtime bridge ——— */
+
+.corr-title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.source-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  background: rgba(129, 140, 248, 0.14);
+  color: #c7d2fe;
+}
+
+.heatmap-section {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+
+.heatmap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.heatmap-strip {
+  display: grid;
+  grid-template-columns: repeat(15, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.heatmap-cell {
+  aspect-ratio: 1 / 1;
+  min-height: 20px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.heatmap-cell:hover {
+  transform: scale(1.1);
+  border-color: var(--line-strong);
+}
+
+.heatmap-cell.lvl-1 {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.32);
+}
+
+.heatmap-cell.lvl-2 {
+  background: rgba(34, 211, 238, 0.4);
+  border-color: rgba(34, 211, 238, 0.5);
+}
+
+.heatmap-cell.lvl-3 {
+  background: rgba(52, 211, 153, 0.58);
+  border-color: rgba(52, 211, 153, 0.72);
+}
+
+.heatmap-cell.lvl-4 {
+  background: var(--ok);
+  border-color: #6ee7b7;
+}
+
+.heatmap-cell.is-selected {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.complete-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ok-border);
+  background: var(--ok-tint);
+  color: var(--ok-text);
+}
+
+.complete-banner svg {
+  color: var(--ok);
+  flex-shrink: 0;
+}
+
+.complete-banner p {
+  margin: 2px 0 0;
+}
+
+.bedtime-bridge {
+  padding: var(--space-4) var(--space-5);
+  border-color: var(--cool-border);
+}
+
+.bedtime-bridge.is-complete {
+  border-color: var(--ok-border);
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.08), rgba(255, 255, 255, 0.01)), var(--bg-elev);
+}
+
+.bedtime-bridge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.bedtime-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.bedtime-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
+}
+
+.bedtime-chip:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-control);
+}
+
+.bedtime-chip.done {
+  opacity: 0.65;
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.bedtime-chip input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--cool);
+  cursor: pointer;
+}
+
 @media (max-width: 720px) {
   .physio-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

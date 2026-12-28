@@ -69,16 +69,25 @@ export interface ChecklistSummary {
   streak: number;
 }
 
+export interface ChecklistHistoryDay {
+  date: string;
+  completed: number;
+  total: number;
+  rate: number;
+}
+
 export interface ChecklistResponse {
   date: string;
   items: ChecklistItem[];
   summary: ChecklistSummary;
   catalog: ChecklistItem[];
+  history?: ChecklistHistoryDay[];
 }
 
 export interface CorrelationRow {
   itemId: number;
   name: string;
+  source?: "checklist" | "whoop-journal";
   daysOn: number;
   daysOff: number;
   recoveryDelta: number | null;

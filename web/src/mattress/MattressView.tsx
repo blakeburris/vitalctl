@@ -27,6 +27,7 @@ import { thermalMode } from "../thermal";
 import { compactIcon, controlIcon } from "../ui/iconProps";
 import { useToast } from "../ui/ToastProvider";
 import { CURVE_PRESETS, type CurvePreset } from "./curvePresets";
+import BedtimeChecklistBridge from "./BedtimeChecklistBridge";
 import OvernightCurveChart, { formatClock } from "./OvernightCurveChart";
 import PodActivityDrawer from "./PodActivityDrawer";
 import ThermalRail from "./ThermalRail";
@@ -250,6 +251,8 @@ export default function MattressView({
 
   return (
     <div className="stack">
+      <BedtimeChecklistBridge />
+
       <div className="grid-2">
         <section className="card">
           <div className="card-head">
