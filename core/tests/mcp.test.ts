@@ -38,6 +38,19 @@ describe("MCP tool handlers", () => {
       date: "2026-12-02",
     })) as { items: Array<{ completed: boolean }> };
     expect(updated.items[0].completed).toBe(true);
+
+    // Calling by existing item name must not create duplicates.
+    const countBefore = updated.items.length;
+    await callMcpTool(runtime, "set_checklist_item", {
+      name: "magnesium",
+      date: "2026-12-02",
+      completed: false,
+    });
+    const afterByName = (await callMcpTool(runtime, "get_daily_checklist", {
+      date: "2026-12-02",
+    })) as { items: Array<{ name: string; completed: boolean }> };
+    expect(afterByName.items.length).toBe(countBefore);
+    expect(afterByName.items[0].completed).toBe(false);
     db.close();
   });
 

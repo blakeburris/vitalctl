@@ -75,8 +75,8 @@ export function getTrends(db: HealthDb, days = 90): TrendPoint[] {
     })
     .filter((point): point is TrendPoint => point !== null);
 
-  if (days <= 0) return points;
-  return points.slice(-days);
+  if (!Number.isFinite(days) || days <= 0) return points;
+  return points.slice(-Math.floor(days));
 }
 
 export function getSleepSummary(db: HealthDb, days = 14): SleepSummary {
@@ -111,12 +111,18 @@ export function getWorkouts(db: HealthDb, days = 90): WorkoutPoint[] {
     strain: row.activity_strain,
     avgHr: row.avg_hr,
   }));
-  if (days <= 0) return points;
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - days);
+  if (!Number.isFinite(days) || days <= 0) return points;
+  const stamps = points
+    .map((point) => Date.parse(point.start.replace(" ", "T")))
+    .filter((stamp) => !Number.isNaN(stamp));
+  if (stamps.length === 0) return points;
+  // Anchor the workout window to the latest record in the archive (not wall clock)
+  // so historical WHOOP exports and demo datasets align with trend charts.
+  const latestMs = Math.max(...stamps);
+  const cutoffMs = latestMs - Math.floor(days) * 24 * 60 * 60 * 1000;
   return points.filter((point) => {
     const stamp = Date.parse(point.start.replace(" ", "T"));
-    return Number.isNaN(stamp) ? true : stamp >= cutoff.getTime();
+    return Number.isNaN(stamp) ? true : stamp >= cutoffMs;
   });
 }
 

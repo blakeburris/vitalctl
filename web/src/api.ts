@@ -1,5 +1,11 @@
 export type PodSide = "left" | "right" | "solo";
 
+export interface HealthMeta {
+  ok: boolean;
+  demo: boolean;
+  adapter: string;
+}
+
 export interface PodStatus {
   adapter: string;
   powered: boolean;
@@ -18,16 +24,20 @@ export interface SchedulePoint {
   label?: string | null;
 }
 
+export interface ScheduleState {
+  enabled: boolean;
+  paused: boolean;
+  activeSide: PodSide;
+}
+
 export interface ScheduleSnapshot {
-  state: {
-    enabled: boolean;
-    paused: boolean;
-    activeSide: PodSide;
-  };
+  state: ScheduleState;
   profiles: {
     weekday: SchedulePoint[];
     weekend: SchedulePoint[];
   };
+  currentProfile?: "weekday" | "weekend";
+  activePoint?: SchedulePoint | null;
 }
 
 export interface ChecklistItem {
@@ -38,10 +48,18 @@ export interface ChecklistItem {
   completed?: boolean;
 }
 
+export interface ChecklistSummary {
+  date: string;
+  total: number;
+  completed: number;
+  rate: number;
+  streak: number;
+}
+
 export interface ChecklistResponse {
   date: string;
   items: ChecklistItem[];
-  summary: { date: string; total: number; completed: number; rate: number; streak: number };
+  summary: ChecklistSummary;
   catalog: ChecklistItem[];
 }
 
@@ -66,6 +84,18 @@ export interface TrendPoint {
   deepMin: number | null;
   remMin: number | null;
   awakeMin: number | null;
+  efficiency?: number | null;
+}
+
+export interface SleepSummary {
+  nights: number;
+  avgRecovery: number | null;
+  avgHrv: number | null;
+  avgRhr: number | null;
+  avgAsleepMin: number | null;
+  avgDeepMin: number | null;
+  avgRemMin: number | null;
+  latest: TrendPoint | null;
 }
 
 export interface WorkoutPoint {
@@ -73,6 +103,27 @@ export interface WorkoutPoint {
   activity: string | null;
   durationMin: number | null;
   strain: number | null;
+  avgHr?: number | null;
+}
+
+export interface TrendsResponse {
+  trends: TrendPoint[];
+  workouts: WorkoutPoint[];
+  summary: SleepSummary;
+}
+
+export interface ImportCounts {
+  physiological_cycles: number;
+  sleeps: number;
+  workouts: number;
+  journal_entries: number;
+}
+
+export interface ImportResult {
+  dir: string;
+  files: string[];
+  upserted: ImportCounts;
+  totals: ImportCounts;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -85,47 +136,104 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error((body as { error?: string }).error || `Request failed: ${response.status}`);
+    throw new Error((body as { error?: string }).error || `Request failed (${response.status})`);
   }
   return body as T;
 }
 
 export const api = {
-  health: () => request<{ ok: boolean; demo: boolean; adapter: string }>("/api/health"),
-  podStatus: () => request<PodStatus>("/api/pod/status"),
-  podOn: (side: PodSide) => request<PodStatus>("/api/pod/on", { method: "POST", body: JSON.stringify({ side }) }),
-  podOff: (side: PodSide) => request<PodStatus>("/api/pod/off", { method: "POST", body: JSON.stringify({ side }) }),
+  health: (signal?: AbortSignal) => request<HealthMeta>("/api/health", { signal }),
+  podStatus: (force = false, signal?: AbortSignal) =>
+    request<PodStatus>(force ? "/api/pod/status?refresh=1" : "/api/pod/status", { signal }),
+  podOn: (side: PodSide) =>
+    request<PodStatus>("/api/pod/on", { method: "POST", body: JSON.stringify({ side }) }),
+  podOff: (side: PodSide) =>
+    request<PodStatus>("/api/pod/off", { method: "POST", body: JSON.stringify({ side }) }),
   podTemp: (level: number, side: PodSide) =>
-    request<PodStatus>("/api/pod/temp", { method: "POST", body: JSON.stringify({ level, side }) }),
-  podSide: (side: PodSide) => request("/api/pod/side", { method: "POST", body: JSON.stringify({ side }) }),
+    request<PodStatus>("/api/pod/temp", {
+      method: "POST",
+      body: JSON.stringify({ level: clampLevel(level), side }),
+    }),
+  podSide: (side: PodSide) =>
+    request<ScheduleState>("/api/pod/side", { method: "POST", body: JSON.stringify({ side }) }),
   warmup: () => request<ScheduleSnapshot>("/api/pod/warmup", { method: "POST" }),
-  schedule: () => request<ScheduleSnapshot>("/api/schedule"),
+  schedule: (signal?: AbortSignal) => request<ScheduleSnapshot>("/api/schedule", { signal }),
   saveProfile: (profile: "weekday" | "weekend", points: SchedulePoint[]) =>
     request<ScheduleSnapshot>(`/api/schedule/${profile}`, {
       method: "PUT",
       body: JSON.stringify({ points }),
     }),
-  pauseSchedule: () => request("/api/schedule/pause", { method: "POST" }),
-  resumeSchedule: () => request("/api/schedule/resume", { method: "POST" }),
-  checklist: (date: string) => request<ChecklistResponse>(`/api/checklist?date=${date}`),
-  addItem: (name: string) => request("/api/checklist/items", { method: "POST", body: JSON.stringify({ name }) }),
+  pauseSchedule: () => request<ScheduleState>("/api/schedule/pause", { method: "POST" }),
+  resumeSchedule: () => request<ScheduleState>("/api/schedule/resume", { method: "POST" }),
+  checklist: (date: string, includeArchived = false, signal?: AbortSignal) =>
+    request<ChecklistResponse>(
+      `/api/checklist?date=${encodeURIComponent(date)}${includeArchived ? "&archived=1" : ""}`,
+      { signal },
+    ),
+  addItem: (name: string) =>
+    request<ChecklistItem>("/api/checklist/items", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
   patchItem: (id: number, body: { name?: string; archived?: boolean }) =>
-    request(`/api/checklist/items/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  reorder: (ids: number[]) => request("/api/checklist/reorder", { method: "POST", body: JSON.stringify({ ids }) }),
+    request<ChecklistItem>(`/api/checklist/items/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  reorder: (ids: number[]) =>
+    request<ChecklistItem[]>("/api/checklist/reorder", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
   complete: (id: number, date: string, completed: boolean) =>
     request<ChecklistResponse>("/api/checklist/complete", {
       method: "POST",
       body: JSON.stringify({ id, date, completed }),
     }),
-  correlations: () => request<CorrelationRow[]>("/api/checklist/correlations"),
-  trends: (days = 90) =>
-    request<{ trends: TrendPoint[]; workouts: WorkoutPoint[]; summary: Record<string, number | null> }>(
-      `/api/whoop/trends?days=${days}`,
-    ),
+  correlations: (signal?: AbortSignal) =>
+    request<CorrelationRow[]>("/api/checklist/correlations", { signal }),
+  trends: (days = 90, signal?: AbortSignal) =>
+    request<TrendsResponse>(`/api/whoop/trends?days=${days}`, { signal }),
+  importWhoop: () => request<ImportResult>("/api/whoop/import", { method: "POST" }),
 };
 
+export function clampLevel(level: number): number {
+  if (!Number.isFinite(level)) return 0;
+  return Math.max(-100, Math.min(100, Math.round(level)));
+}
+
 export function levelToF(level: number): string {
-  return (82.5 + (level / 100) * 27.5).toFixed(1);
+  return (82.5 + (clampLevel(level) / 100) * 27.5).toFixed(1);
+}
+
+export function formatLevel(level: number): string {
+  const rounded = Math.round(level);
+  return `${rounded > 0 ? "+" : ""}${rounded}`;
+}
+
+export function formatMinutes(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) return "—";
+  const rounded = Math.round(minutes);
+  const hours = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  return hours > 0 ? `${hours}h ${String(mins).padStart(2, "0")}m` : `${mins}m`;
+}
+
+export function formatDelta(value: number | null, suffix = ""): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded > 0 ? "+" : ""}${rounded}${suffix}`;
+}
+
+export function isValidDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const [year, month, day] = date.split("-").map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utc.getUTCFullYear() === year &&
+    utc.getUTCMonth() === month - 1 &&
+    utc.getUTCDate() === day
+  );
 }
 
 export function todayLocal(): string {
@@ -136,7 +244,8 @@ export function todayLocal(): string {
 }
 
 export function shiftDate(date: string, days: number): string {
-  const [year, month, day] = date.split("-").map(Number);
+  const base = isValidDate(date) ? date : todayLocal();
+  const [year, month, day] = base.split("-").map(Number);
   const utc = new Date(Date.UTC(year, month - 1, day + days));
   return utc.toISOString().slice(0, 10);
 }

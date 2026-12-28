@@ -32,6 +32,13 @@ export function clampLevel(level: number): number {
   return rounded;
 }
 
+export function boundLevel(level: number): number {
+  if (!Number.isFinite(level)) {
+    return 0;
+  }
+  return Math.max(-100, Math.min(100, Math.round(level)));
+}
+
 export function assertSide(side: string): PodSide {
   if (side === "left" || side === "right" || side === "solo") {
     return side;
@@ -44,5 +51,5 @@ export function levelToFahrenheit(level: number): number {
 }
 
 export function fahrenheitToLevel(tempF: number): number {
-  return clampLevel(((tempF - 82.5) / 27.5) * 100);
+  return boundLevel(((tempF - 82.5) / 27.5) * 100);
 }

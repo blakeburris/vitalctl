@@ -60,7 +60,11 @@ export function csvNumber(value: string | undefined): number | null {
   if (value === undefined || value === "") {
     return null;
   }
-  const parsed = Number(value);
+  const cleaned = value.trim().replace(/,/g, "").replace(/%$/, "");
+  if (!cleaned) {
+    return null;
+  }
+  const parsed = Number(cleaned);
   return Number.isFinite(parsed) ? parsed : null;
 }
 

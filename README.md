@@ -70,10 +70,10 @@ Default bind is `127.0.0.1:4789`. The daemon writes `~/Health/strap/status.json`
 The web UI is an installable PWA. To use it from a phone:
 
 1. Install Tailscale on the Linux host and on the phone.
-2. Bind the daemon to the Tailscale interface or to all interfaces on a trusted network:
+2. Bind the daemon to your specific Tailscale IP (avoid `0.0.0.0` on untrusted Wi-Fi networks):
 
 ```sh
-export VITALCTL_HOST=0.0.0.0
+export VITALCTL_HOST="$(tailscale ip -4)"
 export VITALCTL_PORT=4789
 npm start
 ```
@@ -81,7 +81,7 @@ npm start
 3. On the phone, open `http://<tailscale-ip>:4789/vitalctl`.
 4. Use the browser menu to Add to Home Screen.
 
-Keep this bind on a private Tailscale or LAN address. The API has no login because it is a local-first tool.
+Keep this bind on a private Tailscale address. The API has no login because it is a local-first tool, and cross-origin requests from untrusted websites are blocked by default.
 
 ## Local MCP server
 
@@ -139,6 +139,7 @@ The importer is idempotent. Override the directory with `VITALCTL_WHOOP_DIR`. In
 | `VITALCTL_STATUS_FILE` | `~/Health/strap/status.json` | Bar widget status file |
 | `VITALCTL_DB` | `~/Health/strap/health.db` | SQLite database |
 | `VITALCTL_FREESLEEP_URL` | `http://pod-ip:3000` | Free Sleep LAN URL |
+| `VITALCTL_CORS_ORIGINS` | unset | Optional comma-separated extra allowed CORS origins |
 | `VITALCTL_DEMO` | unset | Demo mode with mock Pod and sample CSVs |
 
 ## Omarchy plugin

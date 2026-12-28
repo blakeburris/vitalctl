@@ -4,6 +4,7 @@ import {
   addItem,
   getDayChecklist,
   getSummary,
+  listItems,
   setCompletion,
   todayLocal,
 } from "./db/checklist.js";
@@ -95,8 +96,8 @@ export async function callMcpTool(
   runtime: Runtime,
   name: string,
   args: Record<string, unknown> = {},
+  pod = new PodService(runtime),
 ): Promise<unknown> {
-  const pod = new PodService(runtime);
   switch (name) {
     case "get_pod_status":
       return pod.refreshStatus();
@@ -129,8 +130,11 @@ export async function callMcpTool(
       const date = optionalString(args.date) ?? todayLocal();
       let id = typeof args.id === "number" ? args.id : Number(args.id);
       if (!Number.isFinite(id) && typeof args.name === "string") {
-        const created = addItem(runtime.db, args.name);
-        id = created.id;
+        const trimmed = args.name.trim();
+        const existing = listItems(runtime.db).find(
+          (item) => item.name.toLowerCase() === trimmed.toLowerCase(),
+        );
+        id = existing ? existing.id : addItem(runtime.db, trimmed).id;
       }
       if (!Number.isFinite(id)) {
         throw new Error("id or name is required");

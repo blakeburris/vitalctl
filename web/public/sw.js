@@ -1,4 +1,4 @@
-const CACHE = "vitalctl-shell-v2";
+const CACHE = "vitalctl-shell-v3";
 const BASE = "/vitalctl/";
 const SHELL = [
   BASE,
@@ -21,15 +21,23 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") {
+    return;
+  }
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) {
+    return;
+  }
   if (url.pathname.startsWith("/api") || url.pathname.startsWith("/mcp")) {
     return;
   }
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => undefined);
+        if (response.ok && response.type === "basic") {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => undefined);
+        }
         return response;
       })
       .catch(() => caches.match(event.request).then((cached) => cached || caches.match(BASE))),

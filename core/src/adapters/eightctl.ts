@@ -12,6 +12,7 @@ export interface EightctlOptions {
   timeoutMs?: number;
   maxRetries?: number;
   runner?: CommandRunner;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface CommandResult {
@@ -34,6 +35,7 @@ export class EightctlAdapter implements PodAdapter {
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly runner: CommandRunner;
+  private readonly sleepFn: (ms: number) => Promise<void>;
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(options: EightctlOptions = {}) {
@@ -41,6 +43,7 @@ export class EightctlAdapter implements PodAdapter {
     this.timeoutMs = options.timeoutMs ?? 20000;
     this.maxRetries = options.maxRetries ?? 3;
     this.runner = options.runner ?? runCommand;
+    this.sleepFn = options.sleep ?? sleep;
   }
 
   async status(side?: PodSide): Promise<PodStatus> {
@@ -64,7 +67,11 @@ export class EightctlAdapter implements PodAdapter {
 
   async setTemp(level: number, side: PodSide): Promise<PodStatus> {
     const next = clampLevel(level);
-    await this.exec(["temp", String(next), "--side", side]);
+    const args =
+      next < 0
+        ? ["temp", "--side", side, "--", String(next)]
+        : ["temp", "--side", side, String(next)];
+    await this.exec(args);
     return this.status(side);
   }
 
@@ -84,14 +91,14 @@ export class EightctlAdapter implements PodAdapter {
         }
         const message = (result.stderr || result.stdout || `eightctl exited ${result.code}`).trim();
         if (RATE_LIMIT_RE.test(message) && attempt < this.maxRetries) {
-          await sleep(backoffMs(attempt));
+          await this.sleepFn(backoffMs(attempt));
           continue;
         }
         throw new Error(sanitizeCliError(message));
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
         if (RATE_LIMIT_RE.test(lastError.message) && attempt < this.maxRetries) {
-          await sleep(backoffMs(attempt));
+          await this.sleepFn(backoffMs(attempt));
           continue;
         }
         throw lastError;
@@ -100,6 +107,8 @@ export class EightctlAdapter implements PodAdapter {
     throw lastError ?? new Error("eightctl failed");
   }
 }
+
+const MAX_OUTPUT_BYTES = 256 * 1024;
 
 export function runCommand(
   bin: string,
@@ -113,33 +122,61 @@ export function runCommand(
     });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    let killTimer: NodeJS.Timeout | null = null;
+
+    const finish = (cb: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      cb();
+    };
+
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
-      reject(new Error(`eightctl timed out after ${timeoutMs}ms`));
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // process already exited
+        }
+      }, 2000);
+      killTimer.unref?.();
+      finish(() => reject(new Error(`eightctl timed out after ${timeoutMs}ms`)));
     }, timeoutMs);
+
     child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
+      if (stdout.length < MAX_OUTPUT_BYTES) {
+        stdout += String(chunk).slice(0, MAX_OUTPUT_BYTES - stdout.length);
+      }
     });
     child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
+      if (stderr.length < MAX_OUTPUT_BYTES) {
+        stderr += String(chunk).slice(0, MAX_OUTPUT_BYTES - stderr.length);
+      }
     });
     child.on("error", (error) => {
-      clearTimeout(timer);
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        reject(new Error("eightctl is not installed or not on PATH"));
-        return;
-      }
-      reject(error);
+      finish(() => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          reject(new Error("eightctl is not installed or not on PATH"));
+          return;
+        }
+        reject(error);
+      });
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code: code ?? 1, stdout, stderr });
+      finish(() => resolve({ code: code ?? 1, stdout, stderr }));
     });
   });
 }
 
 function parseStatus(stdout: string, fallbackSide: PodSide): PodStatus {
   const trimmed = stdout.trim();
+  if (!trimmed) {
+    throw new Error("eightctl returned empty status output");
+  }
+
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(trimmed);
@@ -149,16 +186,43 @@ function parseStatus(stdout: string, fallbackSide: PodSide): PodStatus {
 
   const rows = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
   const sides: PodStatus["sides"] = {};
+  let reportedCurrentF: number | null = null;
+  let validRows = 0;
+
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const record = row as Record<string, unknown>;
-    const side = normalizeSide(String(record.side ?? fallbackSide));
+    const hasKnownKey =
+      "level" in record ||
+      "Level" in record ||
+      "mode" in record ||
+      "Mode" in record ||
+      "isOn" in record ||
+      "side" in record;
+    if (!hasKnownKey) continue;
+    validRows += 1;
+
+    const side = normalizeSide(String(record.side ?? record.Side ?? fallbackSide));
     const level = Number(record.level ?? record.Level ?? 0);
     const mode = String(record.mode ?? record.Mode ?? "").toLowerCase();
+    const isOn =
+      typeof record.isOn === "boolean"
+        ? record.isOn
+        : mode !== "off" && mode !== "";
     sides[side] = {
-      powered: mode !== "off" && mode !== "",
+      powered: isOn,
       level: Number.isFinite(level) ? level : 0,
     };
+    const tempVal = Number(
+      record.currentTempF ?? record.currentTemperatureF ?? record.current_temp_f,
+    );
+    if (side === fallbackSide && Number.isFinite(tempVal)) {
+      reportedCurrentF = tempVal;
+    }
+  }
+
+  if (validRows === 0) {
+    throw new Error("eightctl returned unrecognized status format");
   }
 
   const active = sides[fallbackSide] ?? sides.solo ?? sides.left ?? sides.right ?? {
@@ -172,7 +236,7 @@ function parseStatus(stdout: string, fallbackSide: PodSide): PodStatus {
     side: fallbackSide,
     level: active.level,
     targetLevel: active.level,
-    currentTempF: active.powered ? levelToFahrenheit(active.level) : null,
+    currentTempF: reportedCurrentF ?? (active.powered ? levelToFahrenheit(active.level) : null),
     targetTempF: levelToFahrenheit(active.level),
     sides,
     raw: parsed,
@@ -203,9 +267,11 @@ function normalizeSide(value: string): PodSide {
   return "solo";
 }
 
-function sanitizeCliError(message: string): string {
+export function sanitizeCliError(message: string): string {
   return message
-    .replace(/(password|token|secret|authorization)[=:]\s*\S+/gi, "$1=[redacted]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/(password|token|secret|authorization|email)[=:]\s*\S+/gi, "$1=[redacted]")
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted-email]")
     .slice(0, 500);
 }
 

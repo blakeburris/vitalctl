@@ -26,8 +26,24 @@ export class HealthDb {
     this.db.exec(sql);
   }
 
-  run(sql: string, params: SqlValue[] = []): void {
-    this.db.prepare(sql).run(...params);
+  run(sql: string, params: SqlValue[] = []): { changes: number | bigint; lastInsertRowid: number | bigint } {
+    return this.db.prepare(sql).run(...params);
+  }
+
+  transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback failure if transaction already aborted
+      }
+      throw error;
+    }
   }
 
   get<T>(sql: string, params: SqlValue[] = []): T | undefined {

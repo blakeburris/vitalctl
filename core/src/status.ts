@@ -28,11 +28,3 @@ export function writeStatusAtomic(filePath: string, status: StatusFile): void {
   fs.writeFileSync(tmp, `${JSON.stringify(status, null, 2)}\n`, "utf8");
   fs.renameSync(tmp, filePath);
 }
-
-export function readStatusFile(filePath: string): StatusFile | null {
-  try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as StatusFile;
-  } catch {
-    return null;
-  }
-}
