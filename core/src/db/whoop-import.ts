@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { csvBool, csvNumber, parseCsv, pick } from "../csv.js";
 import { HealthDb } from "./client.js";
 
@@ -15,6 +16,126 @@ export interface ImportResult {
   files: string[];
   upserted: ImportCounts;
   totals: ImportCounts;
+}
+
+export interface WhoopFileInput {
+  name: string;
+  content: string;
+}
+
+const ALLOWED_WHOOP_FILES = new Set([
+  "physiological_cycles.csv",
+  "sleeps.csv",
+  "workouts.csv",
+  "journal_entries.csv",
+]);
+
+const MAX_UNCOMPRESSED_TOTAL = 24 * 1024 * 1024;
+
+export function extractWhoopCsvsFromZip(buffer: Buffer): WhoopFileInput[] {
+  // Locate End of Central Directory record (signature 0x06054b50).
+  const minOffset = Math.max(0, buffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = buffer.length - 22; i >= minOffset; i -= 1) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error("Invalid ZIP archive");
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+  const files: WhoopFileInput[] = [];
+  let cursor = cdOffset;
+  let totalUncompressed = 0;
+
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error("Corrupted ZIP central directory");
+    }
+    const method = buffer.readUInt16LE(cursor + 10);
+    const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const nameLen = buffer.readUInt16LE(cursor + 28);
+    const extraLen = buffer.readUInt16LE(cursor + 30);
+    const commentLen = buffer.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buffer.readUInt32LE(cursor + 42);
+    const rawName = buffer.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    const baseName = path.posix.basename(rawName.replace(/\\/g, "/")).toLowerCase();
+    if (!ALLOWED_WHOOP_FILES.has(baseName)) continue;
+
+    if (totalUncompressed + uncompressedSize > MAX_UNCOMPRESSED_TOTAL) {
+      throw new Error("ZIP archive exceeds 24 MB uncompressed safety limit");
+    }
+    if (
+      localHeaderOffset + 30 > buffer.length ||
+      buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50
+    ) {
+      throw new Error("Corrupted ZIP local file header");
+    }
+    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > buffer.length) {
+      throw new Error("Truncated ZIP entry");
+    }
+    const rawData = buffer.subarray(dataStart, dataEnd);
+    let contentBuf: Buffer;
+    if (method === 0) {
+      contentBuf = rawData;
+    } else if (method === 8) {
+      contentBuf = zlib.inflateRawSync(rawData, { maxOutputLength: MAX_UNCOMPRESSED_TOTAL });
+    } else {
+      throw new Error(`Unsupported ZIP compression method: ${method}`);
+    }
+    totalUncompressed += contentBuf.length;
+    files.push({ name: baseName, content: contentBuf.toString("utf8") });
+  }
+
+  return files;
+}
+
+export function importWhoopFiles(
+  db: HealthDb,
+  inputs: WhoopFileInput[],
+  sourceLabel = "browser-upload",
+): ImportResult {
+  const files: string[] = [];
+  const upserted: ImportCounts = {
+    physiological_cycles: 0,
+    sleeps: 0,
+    workouts: 0,
+    journal_entries: 0,
+  };
+  const now = new Date().toISOString();
+
+  for (const input of inputs) {
+    const baseName = path.posix.basename(String(input.name || "").replace(/\\/g, "/")).toLowerCase();
+    const text = String(input.content ?? "");
+    if (!text.trim()) continue;
+
+    if (baseName === "physiological_cycles.csv") {
+      files.push(baseName);
+      upserted.physiological_cycles += importCycles(db, text, now);
+    } else if (baseName === "sleeps.csv") {
+      files.push(baseName);
+      upserted.sleeps += importSleeps(db, text, now);
+    } else if (baseName === "workouts.csv") {
+      files.push(baseName);
+      upserted.workouts += importWorkouts(db, text, now);
+    } else if (baseName === "journal_entries.csv") {
+      files.push(baseName);
+      upserted.journal_entries += importJournal(db, text, now);
+    }
+  }
+
+  return { dir: sourceLabel, files, upserted, totals: countTables(db) };
 }
 
 export function importWhoopDir(db: HealthDb, dir: string): ImportResult {

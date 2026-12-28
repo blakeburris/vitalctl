@@ -1807,6 +1807,246 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   text-transform: none;
 }
 
+/* ——— Biometrics intelligence: KPI sparklines, physiology stability, diverging impact, dropzone ——— */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.kpi-tile {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: var(--space-4) var(--space-3);
+}
+
+.kpi-label {
+  margin-top: 0 !important;
+}
+
+.kpi-delta {
+  margin-top: 0 !important;
+  font-size: var(--text-xs) !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+}
+
+.kpi-sparkline {
+  width: 112px;
+  height: 26px;
+  margin-top: var(--space-1);
+}
+
+.physio-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.physio-tile {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  display: grid;
+  gap: 4px;
+}
+
+.physio-tile.is-flagged {
+  border-color: var(--heat-border);
+  background: var(--heat-tint);
+}
+
+.physio-tile span {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.physio-tile strong {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+}
+
+.physio-tile small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.habit-impact-shell {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.habit-impact-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.diverging-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.diverging-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) 5.5rem;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+
+.diverging-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.diverging-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.confidence-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.confidence-pill.tone-strong {
+  color: var(--ok-text);
+  border-color: var(--ok-border);
+  background: var(--ok-tint);
+}
+
+.confidence-pill.tone-early {
+  color: var(--cool);
+  border-color: var(--cool-border);
+  background: var(--cool-tint);
+}
+
+.diverging-track {
+  display: grid;
+  grid-template-columns: 1fr 2px 1fr;
+  align-items: center;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.diverging-half {
+  display: flex;
+  height: 100%;
+  align-items: center;
+}
+
+.diverging-half.left {
+  justify-content: flex-end;
+}
+
+.diverging-half.right {
+  justify-content: flex-start;
+}
+
+.diverging-axis {
+  width: 2px;
+  height: 100%;
+  background: var(--line-strong);
+}
+
+.diverging-bar {
+  height: 100%;
+  min-width: 4px;
+  transition: width 220ms ease;
+}
+
+.diverging-bar.pos {
+  background: var(--ok);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+}
+
+.diverging-bar.neg {
+  background: var(--heat);
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+}
+
+.diverging-value {
+  text-align: right;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.whoop-dropzone {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1.5px dashed var(--line-strong);
+  background: var(--surface-inset);
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.whoop-dropzone.is-drag-over {
+  border-color: var(--cool);
+  background: var(--cool-tint);
+}
+
+.whoop-dropzone-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  flex: 1;
+}
+
+.whoop-dropzone-copy svg {
+  color: var(--cool);
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .physio-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .diverging-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .diverging-track {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+}
+
 /* ——— Responsive ——— */
 
 @media (max-width: 980px) {

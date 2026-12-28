@@ -6,23 +6,37 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { Check, Dumbbell, HeartPulse, Moon, Sparkles, Upload } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Dumbbell,
+  HeartPulse,
+  Moon,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import {
   api,
+  formatDelta,
   formatMinutes,
   type CorrelationRow,
+  type PhysiologyStability,
   type SleepSummary,
   type TrendPoint,
   type WorkoutPoint,
 } from "../api";
 import ChartTooltip from "../charts/ChartTooltip";
-import CorrelationCard from "../ui/CorrelationCard";
 import { compactIcon } from "../ui/iconProps";
+import { useToast } from "../ui/ToastProvider";
+import HabitImpactChart from "./HabitImpactChart";
+import WhoopDropzone from "./WhoopDropzone";
 
 const RANGES = [14, 30, 90] as const;
 type DayRange = (typeof RANGES)[number];
@@ -44,17 +58,48 @@ function roundHours(min: number | null): number | null {
   return Math.round((min / 60) * 100) / 100;
 }
 
+function Sparkline({
+  values,
+  color,
+}: {
+  values: Array<number | null | undefined>;
+  color: string;
+}) {
+  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (nums.length < 2) return null;
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = Math.max(0.001, max - min);
+  const w = 112;
+  const h = 26;
+  const pts = nums
+    .map((v, i) => {
+      const x = (i / (nums.length - 1)) * w;
+      const y = h - 3 - ((v - min) / span) * (h - 6);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+
+  return (
+    <svg className="kpi-sparkline" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <polyline fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={pts} />
+    </svg>
+  );
+}
+
 export default function BiometricsView() {
+  const { pushToast } = useToast();
   const [days, setDays] = useState<DayRange>(() =>
     typeof window !== "undefined" && window.innerWidth <= 640 ? 30 : 90,
   );
   const [trends, setTrends] = useState<TrendPoint[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutPoint[]>([]);
   const [summary, setSummary] = useState<SleepSummary | null>(null);
+  const [physiology, setPhysiology] = useState<PhysiologyStability | null>(null);
   const [correlations, setCorrelations] = useState<CorrelationRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
-  const [importNote, setImportNote] = useState<string | null>(null);
+  const [showDropzone, setShowDropzone] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async (range: DayRange, signal?: AbortSignal) => {
@@ -64,6 +109,7 @@ export default function BiometricsView() {
     setTrends(whoop.trends);
     setWorkouts(whoop.workouts);
     setSummary(whoop.summary);
+    setPhysiology(whoop.physiology ?? null);
     setCorrelations(corr);
     setLoading(false);
   }, []);
@@ -78,22 +124,24 @@ export default function BiometricsView() {
     return () => controller.abort();
   }, [days, loadData]);
 
-  async function handleImport() {
+  async function handleImportDir() {
     setImporting(true);
     setError(null);
-    setImportNote(null);
     try {
       const result = await api.importWhoop();
       await loadData(days);
       if (result.files.length === 0) {
-        setImportNote(`No WHOOP CSV files found in ${result.dir}`);
+        pushToast(`No WHOOP CSVs found in ${result.dir}`, "info");
       } else {
-        setImportNote(
-          `Imported ${result.totals.physiological_cycles} nights from ${result.files.length} files`,
+        pushToast(
+          `Synced ${result.totals.physiological_cycles} nights from ${result.files.length} files`,
+          "ok",
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      pushToast(msg, "error");
     } finally {
       setImporting(false);
     }
@@ -120,7 +168,26 @@ export default function BiometricsView() {
     [trends],
   );
 
+  const recent21 = useMemo(() => trends.slice(-21), [trends]);
+
+  const hrvBand = useMemo(() => {
+    const mean = physiology?.baselines.hrvMean;
+    const std = physiology?.baselines.hrvStd;
+    if (mean == null || std == null) return null;
+    return { low: Math.max(0, Math.round(mean - std)), high: Math.round(mean + std) };
+  }, [physiology]);
+
+  const rhrBand = useMemo(() => {
+    const mean = physiology?.baselines.rhrMean;
+    const std = physiology?.baselines.rhrStd;
+    if (mean == null || std == null) return null;
+    return { low: Math.max(0, Math.round(mean - std)), high: Math.round(mean + std) };
+  }, [physiology]);
+
   const isEmpty = !loading && trends.length === 0;
+  const latest = physiology?.latest ?? summary?.latest ?? null;
+  const deltas = physiology?.deltas;
+  const flags = physiology?.flags;
 
   return (
     <div className="stack">
@@ -145,11 +212,18 @@ export default function BiometricsView() {
             <button
               type="button"
               className="btn compact"
-              disabled={importing}
-              onClick={() => void handleImport()}
+              onClick={() => setShowDropzone((v) => !v)}
             >
               <Upload {...compactIcon} />
-              {importing ? "Importing…" : "Import CSVs"}
+              Upload ZIP / CSV
+            </button>
+            <button
+              type="button"
+              className="btn ghost compact"
+              disabled={importing}
+              onClick={() => void handleImportDir()}
+            >
+              {importing ? "Syncing…" : "Sync folder"}
             </button>
           </div>
         </div>
@@ -160,42 +234,95 @@ export default function BiometricsView() {
           </p>
         ) : null}
 
-        {importNote ? (
-          <p className="feedback-pill" role="status">
-            <Check {...compactIcon} />
-            {importNote}
-          </p>
-        ) : null}
-
         <p className="muted section-lead">
-          Local SQLite archive from imported WHOOP CSV exports. Demo mode uses synthetic nights only.
+          Local SQLite archive with 30-day personal baselines, physiology readiness radar, and synced cross-chart scrubbing.
         </p>
 
+        {showDropzone && !isEmpty ? (
+          <div style={{ marginBottom: "var(--space-4)" }}>
+            <WhoopDropzone
+              onImported={async () => {
+                setShowDropzone(false);
+                await loadData(days);
+              }}
+            />
+          </div>
+        ) : null}
+
         {!isEmpty ? (
-          <div className="kpi-grid" aria-label="Recent averages">
-            <div className="stat-tile">
+          <div className="kpi-grid" aria-label="Latest vs 30-day baseline">
+            <div className="stat-tile kpi-tile">
+              <span className="kpi-label">Recovery</span>
               <strong>
-                {loading || summary?.avgRecovery == null
-                  ? "—"
-                  : `${Math.round(summary.avgRecovery)}%`}
+                {loading || latest?.recovery == null ? "—" : `${Math.round(latest.recovery)}%`}
               </strong>
-              <span>Avg recovery</span>
+              <span
+                className={`kpi-delta ${
+                  (deltas?.recovery ?? 0) > 0
+                    ? "delta-pos"
+                    : (deltas?.recovery ?? 0) < 0
+                      ? "delta-neg"
+                      : "delta-neutral"
+                }`}
+              >
+                {deltas?.recovery != null ? `${formatDelta(deltas.recovery, "%")} vs 30d` : `Avg ${summary?.avgRecovery != null ? `${Math.round(summary.avgRecovery)}%` : "—"}`}
+              </span>
+              <Sparkline values={recent21.map((p) => p.recovery)} color="var(--ok)" />
             </div>
-            <div className="stat-tile">
+
+            <div className="stat-tile kpi-tile">
+              <span className="kpi-label">HRV</span>
               <strong>
-                {loading || summary?.avgHrv == null ? "—" : `${Math.round(summary.avgHrv)} ms`}
+                {loading || latest?.hrv == null ? "—" : `${Math.round(latest.hrv)} ms`}
               </strong>
-              <span>Avg HRV</span>
+              <span
+                className={`kpi-delta ${
+                  (deltas?.hrv ?? 0) > 0
+                    ? "delta-pos"
+                    : (deltas?.hrv ?? 0) < 0
+                      ? "delta-neg"
+                      : "delta-neutral"
+                }`}
+              >
+                {deltas?.hrv != null ? `${formatDelta(deltas.hrv, " ms")} vs 30d` : `Avg ${summary?.avgHrv != null ? `${Math.round(summary.avgHrv)} ms` : "—"}`}
+              </span>
+              <Sparkline values={recent21.map((p) => p.hrv)} color="var(--cool-2)" />
             </div>
-            <div className="stat-tile">
+
+            <div className="stat-tile kpi-tile">
+              <span className="kpi-label">Resting HR</span>
               <strong>
-                {loading || summary?.avgRhr == null ? "—" : `${Math.round(summary.avgRhr)} bpm`}
+                {loading || latest?.rhr == null ? "—" : `${Math.round(latest.rhr)} bpm`}
               </strong>
-              <span>Avg RHR</span>
+              <span
+                className={`kpi-delta ${
+                  (deltas?.rhr ?? 0) < 0
+                    ? "delta-pos"
+                    : (deltas?.rhr ?? 0) > 0
+                      ? "delta-neg"
+                      : "delta-neutral"
+                }`}
+              >
+                {deltas?.rhr != null ? `${formatDelta(deltas.rhr, " bpm")} vs 30d` : `Avg ${summary?.avgRhr != null ? `${Math.round(summary.avgRhr)} bpm` : "—"}`}
+              </span>
+              <Sparkline values={recent21.map((p) => p.rhr)} color="var(--heat)" />
             </div>
-            <div className="stat-tile">
-              <strong>{loading ? "—" : formatMinutes(summary?.avgAsleepMin)}</strong>
-              <span>Avg sleep</span>
+
+            <div className="stat-tile kpi-tile">
+              <span className="kpi-label">Sleep</span>
+              <strong>{loading ? "—" : formatMinutes(latest?.asleepMin ?? summary?.avgAsleepMin)}</strong>
+              <span
+                className={`kpi-delta ${
+                  (deltas?.asleepMin ?? 0) > 0
+                    ? "delta-pos"
+                    : (deltas?.asleepMin ?? 0) < 0
+                      ? "delta-neg"
+                      : "delta-neutral"
+                }`}
+              >
+                {deltas?.asleepMin != null ? `${formatDelta(deltas.asleepMin, " min")} vs 30d` : `Avg ${formatMinutes(summary?.avgAsleepMin)}`}
+              </span>
+              <Sparkline values={recent21.map((p) => p.asleepMin)} color="var(--violet)" />
             </div>
           </div>
         ) : null}
@@ -206,28 +333,147 @@ export default function BiometricsView() {
           <div className="empty-state">
             <h2>No WHOOP history imported yet</h2>
             <p>
-              Export your WHOOP data (physiological_cycles.csv, sleeps.csv, workouts.csv, journal_entries.csv) into ~/Health/strap/whoop-export/ and click Import CSVs above.
+              Drag and drop your WHOOP export ZIP or individual CSV files below, or place them in ~/Health/strap/whoop-export/.
             </p>
-            <button
-              type="button"
-              className="btn primary"
-              disabled={importing}
-              onClick={() => void handleImport()}
-            >
-              <Upload {...compactIcon} />
-              {importing ? "Importing…" : "Import WHOOP CSVs"}
-            </button>
+            <WhoopDropzone onImported={() => loadData(days)} />
           </div>
         </section>
       ) : (
         <>
+          {/* Physiology Stability / Recovery Readiness */}
+          {physiology?.latest ? (
+            <section className="card">
+              <div className="card-head">
+                <h2 className="heading-with-icon">
+                  <ShieldCheck {...compactIcon} />
+                  Physiology stability &amp; recovery readiness
+                </h2>
+                <span
+                  className={`state ${
+                    flags?.status === "elevated"
+                      ? "warm"
+                      : flags?.status === "watch"
+                        ? "paused"
+                        : "on"
+                  }`}
+                >
+                  {flags?.status === "elevated" || flags?.status === "watch" ? (
+                    <AlertTriangle {...compactIcon} />
+                  ) : (
+                    <CheckCircle2 {...compactIcon} />
+                  )}
+                  {flags?.status === "elevated"
+                    ? "Elevated strain — recovery watch"
+                    : flags?.status === "watch"
+                      ? "1 elevated marker"
+                      : "Stable physiology"}
+                </span>
+              </div>
+
+              {flags?.status === "elevated" ? (
+                <p className="alert-error" role="alert">
+                  Multiple recovery markers are elevated vs your 30-day baseline (
+                  {[
+                    flags.elevatedRhr ? "RHR" : null,
+                    flags.elevatedSkinTemp ? "skin temp" : null,
+                    flags.elevatedRespRate ? "respiratory rate" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  ). Consider prioritizing sleep and cooler recovery curves tonight.
+                </p>
+              ) : null}
+
+              <div className="physio-grid">
+                <div className={`physio-tile ${flags?.elevatedSkinTemp ? "is-flagged" : ""}`}>
+                  <span>Skin temp</span>
+                  <strong>
+                    {physiology.latest.skinTempC != null
+                      ? `${physiology.latest.skinTempC.toFixed(1)}°C`
+                      : "—"}
+                  </strong>
+                  <small>
+                    {deltas?.skinTempC != null ? `${formatDelta(deltas.skinTempC, "°C")} vs 30d` : "30d baseline"}
+                  </small>
+                </div>
+
+                <div className={`physio-tile ${flags?.elevatedRespRate ? "is-flagged" : ""}`}>
+                  <span>Resp rate</span>
+                  <strong>
+                    {physiology.latest.respiratoryRate != null
+                      ? `${physiology.latest.respiratoryRate.toFixed(1)} rpm`
+                      : "—"}
+                  </strong>
+                  <small>
+                    {deltas?.respiratoryRate != null
+                      ? `${formatDelta(deltas.respiratoryRate, " rpm")} vs 30d`
+                      : "30d baseline"}
+                  </small>
+                </div>
+
+                <div className="physio-tile">
+                  <span>SpO₂</span>
+                  <strong>
+                    {physiology.latest.spo2 != null ? `${physiology.latest.spo2.toFixed(1)}%` : "—"}
+                  </strong>
+                  <small>
+                    {physiology.baselines.spo2Mean != null
+                      ? `30d avg ${physiology.baselines.spo2Mean.toFixed(1)}%`
+                      : "Blood oxygen"}
+                  </small>
+                </div>
+
+                <div className="physio-tile">
+                  <span>Sleep efficiency</span>
+                  <strong>
+                    {physiology.latest.sleepEfficiency != null
+                      ? `${Math.round(physiology.latest.sleepEfficiency)}%`
+                      : "—"}
+                  </strong>
+                  <small>
+                    {physiology.latest.sleepConsistency != null
+                      ? `Consistency ${Math.round(physiology.latest.sleepConsistency)}%`
+                      : "Time asleep / in bed"}
+                  </small>
+                </div>
+
+                <div className="physio-tile">
+                  <span>Sleep debt</span>
+                  <strong>
+                    {physiology.latest.sleepDebtMin != null
+                      ? `${Math.round(physiology.latest.sleepDebtMin)} min`
+                      : "—"}
+                  </strong>
+                  <small>Carried into latest night</small>
+                </div>
+
+                <div className="physio-tile">
+                  <span>Naps ({physiology.windowDays}d)</span>
+                  <strong>{physiology.naps.count}</strong>
+                  <small>
+                    {physiology.naps.count > 0
+                      ? `${formatMinutes(physiology.naps.totalMin)} total`
+                      : "No naps logged"}
+                  </small>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
           <section className="card chart-card">
-            <h2 className="heading-with-icon">
-              <HeartPulse {...compactIcon} />
-              HRV and resting heart rate
-            </h2>
+            <div className="card-head">
+              <h2 className="heading-with-icon">
+                <HeartPulse {...compactIcon} />
+                HRV and resting heart rate
+              </h2>
+              {hrvBand && rhrBand ? (
+                <span className="muted">
+                  30d normal bands: HRV {hrvBand.low}–{hrvBand.high} ms · RHR {rhrBand.low}–{rhrBand.high} bpm
+                </span>
+              ) : null}
+            </div>
             <ChartFrame>
-              <LineChart data={trendSeries} margin={{ top: 12, right: 8, left: 0, bottom: 4 }}>
+              <LineChart data={trendSeries} syncId="whoop" margin={{ top: 12, right: 8, left: 0, bottom: 4 }}>
                 <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" />
                 <XAxis dataKey="shortDate" tick={tickStyle} minTickGap={24} />
                 <YAxis
@@ -245,6 +491,26 @@ export default function BiometricsView() {
                   width={42}
                   tickFormatter={(v) => `${Math.round(Number(v))}`}
                 />
+                {hrvBand ? (
+                  <ReferenceArea
+                    yAxisId="hrv"
+                    y1={hrvBand.low}
+                    y2={hrvBand.high}
+                    fill="var(--cool-2)"
+                    fillOpacity={0.08}
+                    ifOverflow="extendDomain"
+                  />
+                ) : null}
+                {rhrBand ? (
+                  <ReferenceArea
+                    yAxisId="rhr"
+                    y1={rhrBand.low}
+                    y2={rhrBand.high}
+                    fill="var(--heat)"
+                    fillOpacity={0.06}
+                    ifOverflow="extendDomain"
+                  />
+                ) : null}
                 <Tooltip {...tooltipProps} />
                 <Legend />
                 <Line
@@ -279,14 +545,10 @@ export default function BiometricsView() {
               Sleep duration and stages
             </h2>
             <ChartFrame>
-              <BarChart data={sleepStages} margin={{ top: 12, right: 8, left: 0, bottom: 4 }}>
+              <BarChart data={sleepStages} syncId="whoop" margin={{ top: 12, right: 8, left: 0, bottom: 4 }}>
                 <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" />
                 <XAxis dataKey="shortDate" tick={tickStyle} minTickGap={24} />
-                <YAxis
-                  tick={tickStyle}
-                  width={42}
-                  tickFormatter={(v) => `${Number(v)}h`}
-                />
+                <YAxis tick={tickStyle} width={42} tickFormatter={(v) => `${Number(v)}h`} />
                 <Tooltip {...tooltipProps} />
                 <Legend />
                 <Bar dataKey="deep" stackId="sleep" fill="var(--violet)" name="Deep" unit=" h" {...chartAnim} />
@@ -303,7 +565,7 @@ export default function BiometricsView() {
               Workouts and strain
             </h2>
             <ChartFrame>
-              <LineChart data={trendSeries} margin={{ top: 12, right: 8, left: 0, bottom: 4 }}>
+              <LineChart data={trendSeries} syncId="whoop" margin={{ top: 12, right: 8, left: 0, bottom: 4 }}>
                 <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" />
                 <XAxis dataKey="shortDate" tick={tickStyle} minTickGap={24} />
                 <YAxis
@@ -313,13 +575,7 @@ export default function BiometricsView() {
                   width={42}
                   tickFormatter={(v) => `${v}%`}
                 />
-                <YAxis
-                  yAxisId="strain"
-                  orientation="right"
-                  tick={tickStyle}
-                  domain={[0, 21]}
-                  width={36}
-                />
+                <YAxis yAxisId="strain" orientation="right" tick={tickStyle} domain={[0, 21]} width={36} />
                 <Tooltip {...tooltipProps} />
                 <Legend />
                 <Line
@@ -370,18 +626,14 @@ export default function BiometricsView() {
           <section className="card">
             <h2 className="heading-with-icon">
               <Sparkles {...compactIcon} />
-              Checklist impact
+              Habit impact
             </h2>
             {correlations.every((row) => row.daysOn === 0 && row.daysOff === 0) ? (
               <div className="empty-state">
                 <p>Log daily habits on the Checklist tab to see next-morning recovery and HRV impact.</p>
               </div>
             ) : (
-              <div className="corr-list">
-                {correlations.map((row) => (
-                  <CorrelationCard key={row.itemId} row={row} />
-                ))}
-              </div>
+              <HabitImpactChart rows={correlations} />
             )}
           </section>
         </>

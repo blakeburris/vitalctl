@@ -3,7 +3,11 @@ import http from "node:http";
 import path from "node:path";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { importWhoopDir } from "./db/whoop-import.js";
+import {
+  extractWhoopCsvsFromZip,
+  importWhoopDir,
+  importWhoopFiles,
+} from "./db/whoop-import.js";
 import {
   addItem,
   archiveItem,
@@ -16,7 +20,12 @@ import {
   setCompletion,
   todayLocal,
 } from "./db/checklist.js";
-import { getSleepSummary, getTrends, getWorkouts } from "./db/whoop-query.js";
+import {
+  getPhysiologyStability,
+  getSleepSummary,
+  getTrends,
+  getWorkouts,
+} from "./db/whoop-query.js";
 import { attachMcpHttp } from "./mcp.js";
 import { PodService } from "./pod-service.js";
 import type { Runtime } from "./runtime.js";
@@ -105,7 +114,13 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     next();
   });
 
-  app.use(express.json({ limit: "1mb" }));
+  app.use((req, res, next) => {
+    if (req.path === "/api/whoop/upload") {
+      next();
+      return;
+    }
+    express.json({ limit: "1mb" })(req, res, next);
+  });
 
   app.get("/api/health", (_req, res) => {
     res.json({
@@ -320,6 +335,7 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
         trends: getTrends(runtime.db, days),
         workouts: getWorkouts(runtime.db, days),
         summary: getSleepSummary(runtime.db, days === 0 ? 30 : Math.min(days, 30)),
+        physiology: getPhysiologyStability(runtime.db, 30),
       });
     } catch (error) {
       next(error);
@@ -344,6 +360,44 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
       next(error);
     }
   });
+
+  app.post(
+    "/api/whoop/upload",
+    express.json({ limit: "20mb" }),
+    (req, res, next) => {
+      try {
+        const inputs: Array<{ name: string; content: string }> = [];
+        if (typeof req.body?.zipBase64 === "string" && req.body.zipBase64.trim()) {
+          const zipBuf = Buffer.from(req.body.zipBase64, "base64");
+          inputs.push(...extractWhoopCsvsFromZip(zipBuf));
+        }
+        if (Array.isArray(req.body?.files)) {
+          for (const file of req.body.files) {
+            if (file && typeof file.name === "string" && typeof file.content === "string") {
+              inputs.push({ name: file.name, content: file.content });
+            }
+          }
+        }
+        if (inputs.length === 0) {
+          throw new HttpError(
+            400,
+            "Provide WHOOP CSV files (physiological_cycles.csv, sleeps.csv, workouts.csv, journal_entries.csv) or a WHOOP export ZIP",
+          );
+        }
+        const result = importWhoopFiles(runtime.db, inputs, "browser-upload");
+        if (result.files.length === 0) {
+          throw new HttpError(
+            400,
+            "No recognized WHOOP CSV filenames found in upload",
+          );
+        }
+        pod.syncStatusFile();
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   app.get("/api/status", async (_req, res, next) => {
     try {

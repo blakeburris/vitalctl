@@ -98,6 +98,60 @@ export interface TrendPoint {
   remMin: number | null;
   awakeMin: number | null;
   efficiency?: number | null;
+  skinTempC?: number | null;
+  spo2?: number | null;
+  respiratoryRate?: number | null;
+  sleepNeedMin?: number | null;
+  sleepDebtMin?: number | null;
+  sleepConsistency?: number | null;
+}
+
+export interface PhysiologyStability {
+  windowDays: number;
+  latest: {
+    date: string;
+    recovery: number | null;
+    hrv: number | null;
+    rhr: number | null;
+    asleepMin: number | null;
+    skinTempC: number | null;
+    spo2: number | null;
+    respiratoryRate: number | null;
+    sleepEfficiency: number | null;
+    sleepDebtMin: number | null;
+    sleepConsistency: number | null;
+  } | null;
+  baselines: {
+    recoveryMean: number | null;
+    hrvMean: number | null;
+    hrvStd: number | null;
+    rhrMean: number | null;
+    rhrStd: number | null;
+    asleepMinMean: number | null;
+    skinTempMean: number | null;
+    respRateMean: number | null;
+    spo2Mean: number | null;
+  };
+  deltas: {
+    recovery: number | null;
+    hrv: number | null;
+    rhr: number | null;
+    asleepMin: number | null;
+    skinTempC: number | null;
+    respiratoryRate: number | null;
+  };
+  flags: {
+    elevatedRhr: boolean;
+    elevatedSkinTemp: boolean;
+    elevatedRespRate: boolean;
+    count: number;
+    status: "stable" | "watch" | "elevated";
+  };
+  naps: {
+    count: number;
+    totalMin: number;
+    recent: Array<{ onset: string; asleepMin: number | null }>;
+  };
 }
 
 export interface SleepSummary {
@@ -123,6 +177,7 @@ export interface TrendsResponse {
   trends: TrendPoint[];
   workouts: WorkoutPoint[];
   summary: SleepSummary;
+  physiology?: PhysiologyStability;
 }
 
 export interface ImportCounts {
@@ -215,6 +270,14 @@ export const api = {
   trends: (days = 90, signal?: AbortSignal) =>
     request<TrendsResponse>(`/api/whoop/trends?days=${days}`, { signal }),
   importWhoop: () => request<ImportResult>("/api/whoop/import", { method: "POST" }),
+  uploadWhoop: (payload: {
+    files?: Array<{ name: string; content: string }>;
+    zipBase64?: string;
+  }) =>
+    request<ImportResult>("/api/whoop/upload", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function clampLevel(level: number): number {
