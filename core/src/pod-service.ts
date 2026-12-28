@@ -9,11 +9,14 @@ import {
   profileFor,
   replaceProfilePoints,
   resolveActivePoint,
+  resolveNextPoint,
   setActiveSide,
   setPaused,
   getPoints,
   type ProfileId,
 } from "./db/schedule.js";
+import { getDayChecklist, todayLocal } from "./db/checklist.js";
+import { getSleepSummary } from "./db/whoop-query.js";
 import { logPodAction, recentPodLogs } from "./log.js";
 import { writeStatusAtomic, type StatusFile } from "./status.js";
 
@@ -159,7 +162,13 @@ export class PodService {
   setSide(side: string) {
     const valid = assertSide(side);
     this.lastRefreshAt = 0;
-    return setActiveSide(this.runtime.db, valid);
+    const state = setActiveSide(this.runtime.db, valid);
+    this.syncStatusFile();
+    return state;
+  }
+
+  syncStatusFile(): void {
+    this.writeStatus(this.lastStatus ?? this.cachedStatus());
   }
 
   pauseSchedule(paused: boolean, source = "api") {
@@ -183,10 +192,12 @@ export class PodService {
     const profile = profileFor(now);
     const schedule = getSchedule(this.runtime.db);
     const activePoint = resolveActivePoint(schedule.profiles[profile], now);
+    const nextPoint = resolveNextPoint(schedule.profiles[profile], now);
     return {
       ...schedule,
       currentProfile: profile,
       activePoint,
+      nextPoint,
     };
   }
 
@@ -195,11 +206,13 @@ export class PodService {
     points: Array<{ time: string; level: number; label?: string | null }>,
   ) {
     replaceProfilePoints(this.runtime.db, profileId, points);
+    this.syncStatusFile();
     return this.getSchedule();
   }
 
   winterWarmup() {
     applyWinterWarmup(this.runtime.db);
+    this.syncStatusFile();
     return this.getSchedule();
   }
 
@@ -212,7 +225,9 @@ export class PodService {
     const schedule = getScheduleState(this.runtime.db);
     const now = new Date();
     const profile = profileFor(now);
-    const point = resolveActivePoint(getPoints(this.runtime.db, profile), now);
+    const points = getPoints(this.runtime.db, profile);
+    const point = resolveActivePoint(points, now);
+    const nextPoint = resolveNextPoint(points, now);
     const cached = this.runtime.db.get<{
       powered: number;
       side: string;
@@ -220,6 +235,15 @@ export class PodService {
     }>("SELECT powered, side, level FROM pod_state WHERE id = 1");
     const level = status?.level ?? cached?.level ?? 0;
     const host = this.runtime.config.host === "0.0.0.0" ? "127.0.0.1" : this.runtime.config.host;
+    const latestWhoop = getSleepSummary(this.runtime.db, 14).latest;
+    const today = todayLocal(now);
+    const dayItems = getDayChecklist(this.runtime.db, today);
+    const completedCount = dayItems.filter((item) => item.completed).length;
+    const remaining = dayItems
+      .filter((item) => !item.completed)
+      .slice(0, 6)
+      .map((item) => ({ id: item.id, name: item.name.slice(0, 80) }));
+
     return {
       updatedAt: new Date().toISOString(),
       adapter: this.runtime.adapter.name,
@@ -233,6 +257,22 @@ export class PodService {
       schedulePaused: schedule.paused,
       profile,
       activePoint: point,
+      nextPoint,
+      whoop: latestWhoop
+        ? {
+            date: latestWhoop.date,
+            recovery: latestWhoop.recovery,
+            hrv: latestWhoop.hrv,
+            rhr: latestWhoop.rhr,
+            asleepMin: latestWhoop.asleepMin,
+          }
+        : null,
+      checklist: {
+        date: today,
+        completed: completedCount,
+        total: dayItems.length,
+        remaining,
+      },
       dashboardUrl: `http://${host}:${this.runtime.config.port}/vitalctl`,
       error: status?.error,
     };

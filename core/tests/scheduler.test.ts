@@ -3,6 +3,7 @@ import { MockPodAdapter } from "../src/adapters/mock.js";
 import {
   profileFor,
   resolveActivePoint,
+  resolveNextPoint,
   setPaused,
 } from "../src/db/schedule.js";
 import { CurveScheduler } from "../src/scheduler.js";
@@ -19,6 +20,9 @@ describe("overnight curve scheduler", () => {
     expect(resolveActivePoint(points, new Date("2026-12-02T22:00:00"))?.time).toBe("21:30");
     expect(resolveActivePoint(points, new Date("2026-12-02T07:00:00"))?.time).toBe("06:00");
     expect(resolveActivePoint(points, new Date("2026-12-02T14:00:00"))).toBeNull();
+    expect(resolveNextPoint(points, new Date("2026-12-02T14:00:00"))?.time).toBe("21:30");
+    expect(resolveNextPoint(points, new Date("2026-12-02T22:00:00"))?.time).toBe("23:00");
+    expect(resolveNextPoint(points, new Date("2026-12-02T23:30:00"))?.time).toBe("06:00");
   });
 
   it("uses the weekend profile on Saturday and Sunday morning", () => {

@@ -183,3 +183,14 @@ export function resolveActivePoint(
   }
   return sorted[sorted.length - 1];
 }
+
+export function resolveNextPoint(
+  points: Array<{ time: string; level: number; label?: string | null }>,
+  date: Date,
+): { time: string; level: number; label?: string | null } | null {
+  if (points.length === 0) return null;
+  const now = date.getHours() * 60 + date.getMinutes();
+  const sorted = [...points].sort((a, b) => minutesOf(a.time) - minutesOf(b.time));
+  const upcoming = sorted.find((point) => minutesOf(point.time) > now);
+  return upcoming ?? sorted[0];
+}

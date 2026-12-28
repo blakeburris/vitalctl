@@ -244,7 +244,9 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
 
   app.post("/api/checklist/items", (req, res, next) => {
     try {
-      res.json(addItem(runtime.db, String(req.body?.name ?? "")));
+      const created = addItem(runtime.db, String(req.body?.name ?? ""));
+      pod.syncStatusFile();
+      res.json(created);
     } catch (error) {
       next(error);
     }
@@ -268,6 +270,7 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
       if (!updated) {
         throw new HttpError(404, "Checklist item not found");
       }
+      pod.syncStatusFile();
       res.json(updated);
     } catch (error) {
       next(error);
@@ -291,6 +294,7 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
       const id = parsePositiveInt(req.body?.id, "id");
       const date = String(req.body?.date || todayLocal());
       setCompletion(runtime.db, id, date, Boolean(req.body?.completed));
+      pod.syncStatusFile();
       res.json({
         date,
         items: getDayChecklist(runtime.db, date),
@@ -333,7 +337,9 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
 
   app.post("/api/whoop/import", (_req, res, next) => {
     try {
-      res.json(importWhoopDir(runtime.db, runtime.config.whoopDir));
+      const result = importWhoopDir(runtime.db, runtime.config.whoopDir);
+      pod.syncStatusFile();
+      res.json(result);
     } catch (error) {
       next(error);
     }
