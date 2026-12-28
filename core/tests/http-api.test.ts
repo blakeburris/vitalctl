@@ -216,5 +216,11 @@ describe("HTTP API", () => {
     ]);
     const status = (await (await fetch(`${base}/api/pod/status`)).json()) as { level: number };
     expect(status.level).toBe(-100);
+
+    const logsRes = await fetch(`${base}/api/pod/logs?limit=10`);
+    expect(logsRes.ok).toBe(true);
+    const logs = (await logsRes.json()) as Array<{ action: string; ok: number }>;
+    expect(logs.length).toBeGreaterThanOrEqual(2);
+    expect(logs[0].ok).toBe(1);
   });
 });

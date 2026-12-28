@@ -38,6 +38,18 @@ export interface ScheduleSnapshot {
   };
   currentProfile?: "weekday" | "weekend";
   activePoint?: SchedulePoint | null;
+  nextPoint?: SchedulePoint | null;
+}
+
+export interface PodLogEntry {
+  id: number;
+  at: string;
+  action: string;
+  side: string | null;
+  level: number | null;
+  source: string | null;
+  ok: number;
+  detail: string | null;
 }
 
 export interface ChecklistItem {
@@ -154,8 +166,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ level: clampLevel(level), side }),
     }),
+  podNudge: (delta: number) =>
+    request<PodStatus>("/api/pod/nudge", {
+      method: "POST",
+      body: JSON.stringify({ delta }),
+    }),
   podSide: (side: PodSide) =>
     request<ScheduleState>("/api/pod/side", { method: "POST", body: JSON.stringify({ side }) }),
+  podLogs: (limit = 30, signal?: AbortSignal) =>
+    request<PodLogEntry[]>(`/api/pod/logs?limit=${limit}`, { signal }),
   warmup: () => request<ScheduleSnapshot>("/api/pod/warmup", { method: "POST" }),
   schedule: (signal?: AbortSignal) => request<ScheduleSnapshot>("/api/schedule", { signal }),
   saveProfile: (profile: "weekday" | "weekend", points: SchedulePoint[]) =>
