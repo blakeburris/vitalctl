@@ -32,6 +32,7 @@ export function testConfig(dir: string, overrides: Partial<VitalctlConfig> = {})
     freesleepUrl: "http://127.0.0.1:3000",
     eightctlBin: "eightctl",
     mcpHttp: true,
+    corsOrigins: [],
     repoRoot: dir,
     ...overrides,
   };

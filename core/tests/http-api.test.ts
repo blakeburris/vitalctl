@@ -118,4 +118,96 @@ describe("HTTP API", () => {
     const health = await fetch(`${base}/api/health`);
     expect(health.ok).toBe(true);
   });
+
+  it("preserves existing schedule when PUT /api/schedule/:profile fails validation", async () => {
+    const { base } = await boot();
+    const before = (await (await fetch(`${base}/api/schedule`)).json()) as {
+      profiles: { weekday: Array<{ time: string; level: number }> };
+    };
+    expect(before.profiles.weekday.length).toBeGreaterThan(0);
+
+    const badTime = await fetch(`${base}/api/schedule/weekday`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        points: [
+          { time: "21:30", level: 20, label: "Valid" },
+          { time: "", level: -30, label: "Broken" },
+        ],
+      }),
+    });
+    expect(badTime.status).toBe(400);
+
+    const badLevel = await fetch(`${base}/api/schedule/weekday`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        points: [{ time: "21:30", level: 200, label: "Out of range" }],
+      }),
+    });
+    expect(badLevel.status).toBe(400);
+
+    const after = (await (await fetch(`${base}/api/schedule`)).json()) as {
+      profiles: { weekday: Array<{ time: string; level: number }> };
+    };
+    expect(after.profiles.weekday.map((p) => p.time)).toEqual(
+      before.profiles.weekday.map((p) => p.time),
+    );
+  });
+
+  it("blocks cross-origin mutations from untrusted origins and validates inputs", async () => {
+    const { base } = await boot();
+    const evilPost = await fetch(`${base}/api/pod/off`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://evil.example",
+      },
+      body: JSON.stringify({}),
+    });
+    expect(evilPost.status).toBe(403);
+
+    const evilGet = await fetch(`${base}/api/whoop/trends`, {
+      headers: { origin: "https://evil.example" },
+    });
+    expect(evilGet.headers.get("access-control-allow-origin")).toBeNull();
+
+    const loopbackGet = await fetch(`${base}/api/health`, {
+      headers: { origin: "http://localhost:5173" },
+    });
+    expect(loopbackGet.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+
+    const badDays = await fetch(`${base}/api/whoop/trends?days=abc`);
+    expect(badDays.status).toBe(400);
+
+    const badPatch = await fetch(`${base}/api/checklist/items/notanumber`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "X" }),
+    });
+    expect(badPatch.status).toBe(400);
+  });
+
+  it("serializes concurrent nudges and clamps at bounds", async () => {
+    const { base } = await boot();
+    await fetch(`${base}/api/pod/temp`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ level: -94, side: "solo" }),
+    });
+    await Promise.all([
+      fetch(`${base}/api/pod/nudge`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ delta: -4 }),
+      }),
+      fetch(`${base}/api/pod/nudge`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ delta: -4 }),
+      }),
+    ]);
+    const status = (await (await fetch(`${base}/api/pod/status`)).json()) as { level: number };
+    expect(status.level).toBe(-100);
+  });
 });

@@ -22,6 +22,16 @@ import { PodService } from "./pod-service.js";
 import type { Runtime } from "./runtime.js";
 import type { ProfileId } from "./db/schedule.js";
 
+export class HttpError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "HttpError";
+  }
+}
+
 export interface StartedServer {
   app: express.Express;
   server: http.Server;
@@ -29,11 +39,72 @@ export interface StartedServer {
   close: () => Promise<void>;
 }
 
+function isAllowedOrigin(
+  origin: string | undefined,
+  reqHost: string | undefined,
+  extraOrigins: string[],
+): boolean {
+  if (!origin) return true;
+  if (extraOrigins.includes(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (reqHost && parsed.host === reqHost) return true;
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "[::1]" ||
+      parsed.hostname === "::1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parsePositiveInt(raw: unknown, name: string): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new HttpError(400, `${name} must be a positive integer`);
+  }
+  return value;
+}
+
+function parseDaysParam(raw: unknown, fallback: number): number {
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0 || value > 3650) {
+    throw new HttpError(400, "days must be an integer between 0 and 3650");
+  }
+  return value;
+}
+
 export function createApp(runtime: Runtime): { app: express.Express; pod: PodService } {
   const app = express();
   const pod = new PodService(runtime);
 
-  app.use(cors());
+  app.use(
+    cors((req, callback) => {
+      const allowed = isAllowedOrigin(
+        req.headers.origin,
+        req.headers.host,
+        runtime.config.corsOrigins,
+      );
+      callback(null, { origin: allowed });
+    }),
+  );
+
+  // Reject cross-origin state mutations from untrusted web origins (defense against CSRF).
+  app.use((req, res, next) => {
+    if (
+      req.headers.origin &&
+      !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+      !isAllowedOrigin(req.headers.origin, req.headers.host, runtime.config.corsOrigins)
+    ) {
+      res.status(403).json({ error: "Cross-origin request denied" });
+      return;
+    }
+    next();
+  });
+
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/api/health", (_req, res) => {
@@ -44,9 +115,10 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     });
   });
 
-  app.get("/api/pod/status", async (_req, res, next) => {
+  app.get("/api/pod/status", async (req, res, next) => {
     try {
-      res.json(await pod.refreshStatus());
+      const force = req.query.refresh === "1" || req.query.refresh === "true";
+      res.json(await pod.getStatus(force));
     } catch (error) {
       next(error);
     }
@@ -92,40 +164,68 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     }
   });
 
-  app.post("/api/pod/warmup", (_req, res) => {
-    res.json(pod.winterWarmup());
+  app.post("/api/pod/warmup", (_req, res, next) => {
+    try {
+      res.json(pod.winterWarmup());
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.get("/api/pod/logs", (_req, res) => {
-    res.json(pod.logs());
+  app.get("/api/pod/logs", (req, res, next) => {
+    try {
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+      res.json(pod.logs(limit));
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.get("/api/schedule", (_req, res) => {
-    res.json(pod.getSchedule());
+  app.get("/api/schedule", (_req, res, next) => {
+    try {
+      res.json(pod.getSchedule());
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.put("/api/schedule/:profile", (req, res, next) => {
     try {
       const profile = req.params.profile as ProfileId;
       if (profile !== "weekday" && profile !== "weekend") {
-        throw new Error("Profile must be weekday or weekend");
+        throw new HttpError(400, "Profile must be weekday or weekend");
       }
-      res.json(pod.updateProfile(profile, req.body?.points ?? []));
+      if (!Array.isArray(req.body?.points)) {
+        throw new HttpError(400, "points must be an array");
+      }
+      res.json(pod.updateProfile(profile, req.body.points));
     } catch (error) {
       next(error);
     }
   });
 
-  app.post("/api/schedule/pause", (_req, res) => {
-    res.json(pod.pauseSchedule(true));
+  app.post("/api/schedule/pause", (_req, res, next) => {
+    try {
+      res.json(pod.pauseSchedule(true));
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.post("/api/schedule/resume", (_req, res) => {
-    res.json(pod.pauseSchedule(false));
+  app.post("/api/schedule/resume", (_req, res, next) => {
+    try {
+      res.json(pod.pauseSchedule(false));
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.post("/api/schedule/toggle", (_req, res) => {
-    res.json(pod.toggleSchedule());
+  app.post("/api/schedule/toggle", (_req, res, next) => {
+    try {
+      res.json(pod.toggleSchedule());
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.get("/api/checklist", (req, res, next) => {
@@ -152,14 +252,23 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
 
   app.patch("/api/checklist/items/:id", (req, res, next) => {
     try {
-      const id = Number(req.params.id);
-      if (typeof req.body?.name === "string") {
+      const id = parsePositiveInt(req.params.id, "id");
+      const hasName = typeof req.body?.name === "string";
+      const hasArchived = typeof req.body?.archived === "boolean";
+      if (!hasName && !hasArchived) {
+        throw new HttpError(400, "At least one of name or archived must be provided");
+      }
+      if (hasName) {
         renameItem(runtime.db, id, req.body.name);
       }
-      if (typeof req.body?.archived === "boolean") {
+      if (hasArchived) {
         archiveItem(runtime.db, id, req.body.archived);
       }
-      res.json(listItems(runtime.db, true).find((item) => item.id === id));
+      const updated = listItems(runtime.db, true).find((item) => item.id === id);
+      if (!updated) {
+        throw new HttpError(404, "Checklist item not found");
+      }
+      res.json(updated);
     } catch (error) {
       next(error);
     }
@@ -167,7 +276,11 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
 
   app.post("/api/checklist/reorder", (req, res, next) => {
     try {
-      res.json(reorderItems(runtime.db, req.body?.ids ?? []));
+      if (!Array.isArray(req.body?.ids)) {
+        throw new HttpError(400, "ids must be an array");
+      }
+      const ids = req.body.ids.map((raw: unknown) => parsePositiveInt(raw, "id"));
+      res.json(reorderItems(runtime.db, ids));
     } catch (error) {
       next(error);
     }
@@ -175,8 +288,9 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
 
   app.post("/api/checklist/complete", (req, res, next) => {
     try {
+      const id = parsePositiveInt(req.body?.id, "id");
       const date = String(req.body?.date || todayLocal());
-      setCompletion(runtime.db, Number(req.body?.id), date, Boolean(req.body?.completed));
+      setCompletion(runtime.db, id, date, Boolean(req.body?.completed));
       res.json({
         date,
         items: getDayChecklist(runtime.db, date),
@@ -187,39 +301,60 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     }
   });
 
-  app.get("/api/checklist/correlations", (_req, res) => {
-    res.json(getCorrelations(runtime.db));
+  app.get("/api/checklist/correlations", (_req, res, next) => {
+    try {
+      res.json(getCorrelations(runtime.db));
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.get("/api/whoop/trends", (req, res) => {
-    const days = Number(req.query.days ?? 90);
-    res.json({
-      trends: getTrends(runtime.db, days),
-      workouts: getWorkouts(runtime.db, days),
-      summary: getSleepSummary(runtime.db, Math.min(days, 30)),
-    });
+  app.get("/api/whoop/trends", (req, res, next) => {
+    try {
+      const days = parseDaysParam(req.query.days, 90);
+      res.json({
+        trends: getTrends(runtime.db, days),
+        workouts: getWorkouts(runtime.db, days),
+        summary: getSleepSummary(runtime.db, days === 0 ? 30 : Math.min(days, 30)),
+      });
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.get("/api/whoop/sleep", (req, res) => {
-    res.json(getSleepSummary(runtime.db, Number(req.query.days ?? 14)));
+  app.get("/api/whoop/sleep", (req, res, next) => {
+    try {
+      const days = parseDaysParam(req.query.days, 14);
+      res.json(getSleepSummary(runtime.db, days));
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.post("/api/whoop/import", (_req, res) => {
-    res.json(importWhoopDir(runtime.db, runtime.config.whoopDir));
+  app.post("/api/whoop/import", (_req, res, next) => {
+    try {
+      res.json(importWhoopDir(runtime.db, runtime.config.whoopDir));
+    } catch (error) {
+      next(error);
+    }
   });
 
-  app.get("/api/status", async (_req, res) => {
-    const status = await pod.refreshStatus();
-    res.json(pod.snapshotStatus(status));
+  app.get("/api/status", async (_req, res, next) => {
+    try {
+      const status = await pod.getStatus(false);
+      res.json(pod.snapshotStatus(status));
+    } catch (error) {
+      next(error);
+    }
   });
 
   if (runtime.config.mcpHttp) {
-    const mcp = attachMcpHttp(runtime);
-    app.all("/mcp", (req, res) => {
-      void mcp(req, res);
+    const mcp = attachMcpHttp(runtime, pod);
+    app.all("/mcp", (req, res, next) => {
+      Promise.resolve(mcp(req, res)).catch(next);
     });
-    app.get("/mcp/sse", (req, res) => {
-      void mcp(req, res);
+    app.get("/mcp/sse", (req, res, next) => {
+      Promise.resolve(mcp(req, res)).catch(next);
     });
   }
 
@@ -234,7 +369,7 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     res.redirect(302, `${portalBase}/biometrics`);
   });
 
-  const webDist = runtime.config.webDist;
+  const webDist = path.resolve(runtime.config.webDist);
   const sendPortal = (_req: Request, res: Response) => {
     res.sendFile(path.join(webDist, "index.html"));
   };
@@ -247,10 +382,10 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
         next();
         return;
       }
-      const relative = req.path.slice(portalBase.length);
-      const filePath = path.join(webDist, relative);
-      if (relative && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-        res.sendFile(filePath);
+      // Missing static assets should 404 rather than serving index.html.
+      const base = path.basename(req.path);
+      if (base.includes(".")) {
+        res.status(404).json({ error: "Asset not found" });
         return;
       }
       sendPortal(req, res);
@@ -265,8 +400,24 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
   }
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    if (error instanceof HttpError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
     const message = error instanceof Error ? error.message : String(error);
-    res.status(400).json({ error: message });
+    if (/not found/i.test(message)) {
+      res.status(404).json({ error: message });
+      return;
+    }
+    if (
+      /must be|is required|invalid/i.test(message) ||
+      (error instanceof SyntaxError && "status" in error)
+    ) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    res.status(500).json({ error: message });
   });
 
   return { app, pod };
@@ -275,13 +426,17 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
 export async function startServer(runtime: Runtime): Promise<StartedServer> {
   const { app, pod } = createApp(runtime);
   const server = http.createServer(app);
-  await new Promise<void>((resolve) => {
-    server.listen(runtime.config.port, runtime.config.host, () => resolve());
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(runtime.config.port, runtime.config.host, () => {
+      server.off("error", reject);
+      resolve();
+    });
   });
   runtime.scheduler.start();
-  await pod.refreshStatus();
+  await pod.refreshStatus().catch(() => undefined);
   const statusTimer = setInterval(() => {
-    void pod.refreshStatus();
+    void pod.refreshStatus().catch(() => undefined);
   }, 30000);
   statusTimer.unref?.();
 

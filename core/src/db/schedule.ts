@@ -1,4 +1,5 @@
 import { HealthDb } from "./client.js";
+import { clampLevel } from "../adapters/types.js";
 import { winterWarmupPreset } from "./migrate.js";
 
 export type ProfileId = "weekday" | "weekend";
@@ -87,22 +88,41 @@ export function setActiveSide(
 export function replaceProfilePoints(
   db: HealthDb,
   profileId: ProfileId,
-  points: Array<{ time: string; level: number; label?: string }>,
+  points: Array<{ time: string; level: number; label?: string | null }>,
 ): SchedulePoint[] {
-  db.run("DELETE FROM schedule_points WHERE profile_id = ?", [profileId]);
-  points.forEach((point, index) => {
-    assertTime(point.time);
-    db.run(
-      "INSERT INTO schedule_points (profile_id, time, level, label, sort_order) VALUES (?, ?, ?, ?, ?)",
-      [profileId, point.time, point.level, point.label ?? null, index],
-    );
+  if (!Array.isArray(points)) {
+    throw new Error("Schedule points must be an array");
+  }
+  const normalized = points.map((point) => {
+    if (!point || typeof point !== "object") {
+      throw new Error("Each schedule stage must be an object");
+    }
+    const time = String(point.time ?? "").trim();
+    assertTime(time);
+    const level = clampLevel(Number(point.level));
+    const rawLabel = typeof point.label === "string" ? point.label.trim() : "";
+    const label = rawLabel ? rawLabel.slice(0, 120) : null;
+    return { time, level, label };
   });
+
+  db.transaction(() => {
+    db.run("DELETE FROM schedule_points WHERE profile_id = ?", [profileId]);
+    normalized.forEach((point, index) => {
+      db.run(
+        "INSERT INTO schedule_points (profile_id, time, level, label, sort_order) VALUES (?, ?, ?, ?, ?)",
+        [profileId, point.time, point.level, point.label, index],
+      );
+    });
+  });
+
   return getPoints(db, profileId);
 }
 
 export function applyWinterWarmup(db: HealthDb): ScheduleSnapshot {
-  replaceProfilePoints(db, "weekday", winterWarmupPreset.weekday);
-  replaceProfilePoints(db, "weekend", winterWarmupPreset.weekend);
+  db.transaction(() => {
+    replaceProfilePoints(db, "weekday", winterWarmupPreset.weekday);
+    replaceProfilePoints(db, "weekend", winterWarmupPreset.weekend);
+  });
   return getSchedule(db);
 }
 
@@ -111,12 +131,13 @@ export function markApplied(
   profile: string,
   point: string,
   level: number,
+  appliedAt = new Date().toISOString(),
 ): void {
   db.run(
     `UPDATE schedule_state
      SET last_applied_at = ?, last_applied_level = ?, last_applied_profile = ?, last_applied_point = ?
      WHERE id = 1`,
-    [new Date().toISOString(), level, profile, point],
+    [appliedAt, level, profile, point],
   );
 }
 
@@ -146,10 +167,19 @@ export function resolveActivePoint(
 ): { time: string; level: number; label?: string | null } | null {
   if (points.length === 0) return null;
   const now = date.getHours() * 60 + date.getMinutes();
+  const noon = 12 * 60;
   const sorted = [...points].sort((a, b) => minutesOf(a.time) - minutesOf(b.time));
   const passed = sorted.filter((point) => minutesOf(point.time) <= now);
   if (passed.length > 0) {
-    return passed[passed.length - 1];
+    const candidate = passed[passed.length - 1];
+    // Overnight stages end at noon unless an explicit afternoon stage (>= 12:00) has started.
+    if (now >= noon && minutesOf(candidate.time) < noon) {
+      return null;
+    }
+    return candidate;
+  }
+  if (now >= noon) {
+    return null;
   }
   return sorted[sorted.length - 1];
 }

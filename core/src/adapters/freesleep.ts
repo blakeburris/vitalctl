@@ -76,7 +76,14 @@ export class FreeSleepAdapter implements PodAdapter {
   private toStatus(payload: FreeSleepStatus, side: PodSide): PodStatus {
     const left = payload.left ?? {};
     const right = payload.right ?? {};
-    const chosen = side === "right" ? right : side === "left" ? left : left.isOn || left.targetTemperatureF ? left : right;
+    const chosen =
+      side === "right"
+        ? right
+        : side === "left"
+          ? left
+          : left.isOn || left.targetTemperatureF !== undefined
+            ? left
+            : right;
     const targetF = chosen.targetTemperatureF ?? 82.5;
     const currentF = chosen.currentTemperatureF ?? targetF;
     const level = fahrenheitToLevel(targetF);

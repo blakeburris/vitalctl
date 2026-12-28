@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import type { Runtime } from "./runtime.js";
+import { PodService } from "./pod-service.js";
 import { callMcpTool, MCP_TOOLS } from "./mcp-tools.js";
 
 interface JsonRpcRequest {
@@ -12,6 +13,7 @@ interface JsonRpcRequest {
 export async function handleMcpRpc(
   runtime: Runtime,
   message: JsonRpcRequest,
+  pod?: PodService,
 ): Promise<Record<string, unknown> | null> {
   const id = message.id ?? null;
   const method = message.method ?? "";
@@ -42,7 +44,7 @@ export async function handleMcpRpc(
       const params = message.params ?? {};
       const name = String(params.name ?? "");
       const args = (params.arguments as Record<string, unknown>) ?? {};
-      const result = await callMcpTool(runtime, name, args);
+      const result = await callMcpTool(runtime, name, args, pod);
       return {
         jsonrpc: "2.0",
         id,
@@ -77,7 +79,7 @@ export async function handleMcpRpc(
   }
 }
 
-export function attachMcpHttp(runtime: Runtime) {
+export function attachMcpHttp(runtime: Runtime, pod = new PodService(runtime)) {
   return async (req: Request, res: Response): Promise<void> => {
     if (req.method === "GET") {
       res.writeHead(200, {
@@ -87,8 +89,15 @@ export function attachMcpHttp(runtime: Runtime) {
       });
       res.write(`event: endpoint\ndata: /mcp\n\n`);
       const keep = setInterval(() => {
-        res.write(`: keepalive\n\n`);
+        try {
+          if (!res.writableEnded) {
+            res.write(`: keepalive\n\n`);
+          }
+        } catch {
+          clearInterval(keep);
+        }
       }, 15000);
+      keep.unref?.();
       req.on("close", () => clearInterval(keep));
       return;
     }
@@ -102,7 +111,7 @@ export function attachMcpHttp(runtime: Runtime) {
     const messages = Array.isArray(parsed) ? parsed : [parsed];
     const replies = [];
     for (const message of messages) {
-      const reply = await handleMcpRpc(runtime, message);
+      const reply = await handleMcpRpc(runtime, message, pod);
       if (reply) replies.push(reply);
     }
     res.status(200).json(Array.isArray(parsed) ? replies : replies[0] ?? {});
@@ -110,11 +119,33 @@ export function attachMcpHttp(runtime: Runtime) {
 }
 
 export async function runStdioMcp(runtime: Runtime): Promise<void> {
+  const pod = new PodService(runtime);
   let buffer = Buffer.alloc(0);
+  let draining = false;
+  let pending = false;
+
   process.stdin.on("data", (chunk) => {
     buffer = Buffer.concat([buffer, chunk as Buffer]);
-    void drain();
+    scheduleDrain();
   });
+
+  function scheduleDrain(): void {
+    if (draining) {
+      pending = true;
+      return;
+    }
+    draining = true;
+    void (async () => {
+      try {
+        do {
+          pending = false;
+          await drain();
+        } while (pending);
+      } finally {
+        draining = false;
+      }
+    })();
+  }
 
   async function drain(): Promise<void> {
     while (true) {
@@ -155,7 +186,7 @@ export async function runStdioMcp(runtime: Runtime): Promise<void> {
       });
       return;
     }
-    const reply = await handleMcpRpc(runtime, message);
+    const reply = await handleMcpRpc(runtime, message, pod);
     if (reply) writeMessage(reply);
   }
 }

@@ -10,6 +10,7 @@ import {
   type ProfileId,
 } from "./db/schedule.js";
 import { logPodAction } from "./log.js";
+import { writeStatusAtomic } from "./status.js";
 
 export interface SchedulerOptions {
   db: HealthDb;
@@ -31,6 +32,7 @@ export class CurveScheduler {
   private timer: NodeJS.Timeout | null = null;
   private readonly db: HealthDb;
   private readonly adapter: PodAdapter;
+  private readonly config: VitalctlConfig;
   private readonly intervalMs: number;
   private readonly now: () => Date;
   lastTick: TickResult | null = null;
@@ -38,6 +40,7 @@ export class CurveScheduler {
   constructor(options: SchedulerOptions) {
     this.db = options.db;
     this.adapter = options.adapter;
+    this.config = options.config;
     this.intervalMs = options.intervalMs ?? 15 * 60 * 1000;
     this.now = options.now ?? (() => new Date());
   }
@@ -90,11 +93,17 @@ export class CurveScheduler {
     }
 
     try {
-      await this.adapter.setTemp(point.level, state.activeSide);
-      markApplied(this.db, profile, point.time, point.level);
+      const status = await this.adapter.setTemp(point.level, state.activeSide);
+      markApplied(this.db, profile, point.time, point.level, date.toISOString());
       this.db.run(
-        "UPDATE pod_state SET powered = 1, level = ?, side = ?, adapter = ?, updated_at = ? WHERE id = 1",
-        [point.level, state.activeSide, this.adapter.name, new Date().toISOString()],
+        "UPDATE pod_state SET powered = ?, level = ?, side = ?, adapter = ?, updated_at = ? WHERE id = 1",
+        [
+          status.powered ? 1 : 0,
+          status.level,
+          status.side,
+          status.adapter,
+          date.toISOString(),
+        ],
       );
       logPodAction(this.db, {
         action: "schedule-temp",
@@ -104,6 +113,26 @@ export class CurveScheduler {
         ok: true,
         detail: `${profile} ${point.time} ${point.label ?? ""}`.trim(),
       });
+      try {
+        const host = this.config.host === "0.0.0.0" ? "127.0.0.1" : this.config.host;
+        writeStatusAtomic(this.config.statusFile, {
+          updatedAt: date.toISOString(),
+          adapter: status.adapter,
+          demo: this.config.demo,
+          powered: status.powered,
+          side: status.side,
+          level: status.level,
+          targetLevel: status.targetLevel,
+          currentTempF: status.currentTempF,
+          scheduleEnabled: state.enabled,
+          schedulePaused: state.paused,
+          profile,
+          activePoint: point,
+          dashboardUrl: `http://${host}:${this.config.port}/vitalctl`,
+        });
+      } catch {
+        // non-fatal if status file path is temporarily unavailable
+      }
       this.lastTick = { skipped: false, profile, point, applied: true };
       return this.lastTick;
     } catch (error) {

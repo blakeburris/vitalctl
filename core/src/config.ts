@@ -18,6 +18,7 @@ export interface VitalctlConfig {
   freesleepUrl: string;
   eightctlBin: string;
   mcpHttp: boolean;
+  corsOrigins: string[];
   repoRoot: string;
 }
 
@@ -54,9 +55,7 @@ export function loadConfig(overrides: Partial<VitalctlConfig> = {}): VitalctlCon
     : defaultWhoop;
 
   let whoopDir = requestedWhoop;
-  if (demo && (!process.env.VITALCTL_WHOOP_DIR || !fs.existsSync(requestedWhoop))) {
-    whoopDir = demoWhoop;
-  } else if (!fs.existsSync(requestedWhoop) && fs.existsSync(demoWhoop) && demo) {
+  if (demo && (!process.env.VITALCTL_WHOOP_DIR || !fs.existsSync(requestedWhoop)) && fs.existsSync(demoWhoop)) {
     whoopDir = demoWhoop;
   }
 
@@ -72,10 +71,21 @@ export function loadConfig(overrides: Partial<VitalctlConfig> = {}): VitalctlCon
     ? path.join(repoRoot, ".demo")
     : expandHome("~/Health/strap");
 
+  const rawPort = process.env.VITALCTL_PORT;
+  const parsedPort = rawPort === undefined || rawPort === "" ? 4789 : Number(rawPort);
+  if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
+    throw new Error(`Invalid VITALCTL_PORT: ${rawPort}`);
+  }
+
+  const corsOrigins = (process.env.VITALCTL_CORS_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
   const config: VitalctlConfig = {
     demo,
     host: process.env.VITALCTL_HOST || "127.0.0.1",
-    port: Number(process.env.VITALCTL_PORT || 4789),
+    port: parsedPort,
     adapter,
     whoopDir,
     statusFile: process.env.VITALCTL_STATUS_FILE
@@ -91,6 +101,7 @@ export function loadConfig(overrides: Partial<VitalctlConfig> = {}): VitalctlCon
       process.env.VITALCTL_FREESLEEP_URL || "http://pod-ip:3000",
     eightctlBin: process.env.VITALCTL_EIGHTCTL_BIN || "eightctl",
     mcpHttp: process.env.VITALCTL_MCP_HTTP !== "0",
+    corsOrigins,
     repoRoot,
   };
 
