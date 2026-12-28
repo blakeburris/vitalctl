@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Flame, Pause, Play, Plus, Power, PowerOff, Save, Trash2, Zap } from "lucide-react";
 import { api, levelToF, type PodSide, type PodStatus, type SchedulePoint, type ScheduleSnapshot } from "../api";
+import { compactIcon, controlIcon } from "../ui/iconProps";
 
 const SIDES: PodSide[] = ["left", "right", "solo"];
 
@@ -56,7 +58,10 @@ export default function MattressView({
       <section className="card">
         <div className="card-head">
           <h1>Mattress Control</h1>
-          <span className={status?.powered ? "state on" : "state"}>{status?.powered ? "On" : "Off"}</span>
+          <span className={status?.powered ? "state on" : "state"}>
+            <Zap {...compactIcon} />
+            {status?.powered ? "On" : "Off"}
+          </span>
         </div>
         {error ? <p className="alert-error" role="alert">{error}</p> : null}
         {status?.error ? <p className="alert-error" role="alert">{status.error}</p> : null}
@@ -125,9 +130,18 @@ export default function MattressView({
         </div>
 
         <div className="action-toolbar">
-          <button type="button" className="btn primary" disabled={busy} onClick={() => run(() => api.podOn(side))}>Power On</button>
-          <button type="button" className="btn" disabled={busy} onClick={() => run(() => api.podOff(side))}>Power Off</button>
-          <button type="button" className="btn warm" disabled={busy} onClick={() => run(() => api.warmup())}>Winter Warm-Up</button>
+          <button type="button" className="btn primary" disabled={busy} onClick={() => run(() => api.podOn(side))}>
+            <Power {...controlIcon} />
+            Power On
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => run(() => api.podOff(side))}>
+            <PowerOff {...controlIcon} />
+            Power Off
+          </button>
+          <button type="button" className="btn warm" disabled={busy} onClick={() => run(() => api.warmup())}>
+            <Flame {...controlIcon} />
+            Winter Warm-Up
+          </button>
         </div>
       </section>
 
@@ -139,6 +153,7 @@ export default function MattressView({
             className="btn compact"
             onClick={() => run(() => (schedule?.state.paused ? api.resumeSchedule() : api.pauseSchedule()))}
           >
+            {schedule?.state.paused ? <Play {...compactIcon} /> : <Pause {...compactIcon} />}
             {schedule?.state.paused ? "Resume schedule" : "Pause schedule"}
           </button>
         </div>
@@ -187,13 +202,22 @@ export default function MattressView({
                   setDraft(next);
                 }}
               />
-              <button type="button" className="btn ghost compact remove-stage" onClick={() => setDraft(draft.filter((_, i) => i !== index))}>Remove</button>
+              <button type="button" className="btn ghost compact remove-stage" onClick={() => setDraft(draft.filter((_, i) => i !== index))}>
+                <Trash2 {...compactIcon} />
+                Remove
+              </button>
             </div>
           ))}
         </div>
         <div className="action-row curve-actions">
-          <button type="button" className="btn" onClick={() => setDraft([...draft, { time: "22:00", level: 0, label: "Stage" }])}>Add stage</button>
-          <button type="button" className="btn primary" disabled={busy} onClick={() => run(() => api.saveProfile(profile, draft))}>Save curve</button>
+          <button type="button" className="btn" onClick={() => setDraft([...draft, { time: "22:00", level: 0, label: "Stage" }])}>
+            <Plus {...controlIcon} />
+            Add stage
+          </button>
+          <button type="button" className="btn primary" disabled={busy} onClick={() => run(() => api.saveProfile(profile, draft))}>
+            <Save {...controlIcon} />
+            Save curve
+          </button>
         </div>
       </section>
     </div>

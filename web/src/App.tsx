@@ -1,11 +1,13 @@
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { Activity, BedDouble, ListChecks } from "lucide-react";
 import { api, type PodStatus } from "./api";
 import BrandMark from "./BrandMark";
 import MattressView from "./mattress/MattressView";
 import ChecklistView from "./checklist/ChecklistView";
 import BiometricsView from "./biometrics/BiometricsView";
 import { thermalMode, type ThermalMode } from "./thermal";
+import { navIcon } from "./ui/iconProps";
 
 export default function App() {
   const [meta, setMeta] = useState<{ demo: boolean; adapter: string } | null>(null);
@@ -48,10 +50,19 @@ export default function App() {
             <p>Local sleep and health hub</p>
           </div>
         </div>
-        <nav className="nav">
-          <NavLink to="/" end>Mattress</NavLink>
-          <NavLink to="/checklist">Checklist</NavLink>
-          <NavLink to="/biometrics">Biometrics</NavLink>
+        <nav className="nav" aria-label="Primary">
+          <NavLink to="/" end>
+            <BedDouble {...navIcon} />
+            Mattress
+          </NavLink>
+          <NavLink to="/checklist">
+            <ListChecks {...navIcon} />
+            Checklist
+          </NavLink>
+          <NavLink to="/biometrics">
+            <Activity {...navIcon} />
+            Biometrics
+          </NavLink>
         </nav>
         <div className="meta-pill">
           {meta ? `${meta.adapter}${meta.demo ? " · demo" : ""}` : "connecting"}

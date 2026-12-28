@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Plus, SlidersHorizontal } from "lucide-react";
 import { api, shiftDate, todayLocal, type ChecklistItem, type ChecklistResponse, type CorrelationRow } from "../api";
+import { compactIcon, controlIcon } from "../ui/iconProps";
 
 export default function ChecklistView() {
   const [date, setDate] = useState(todayLocal());
@@ -38,13 +40,22 @@ export default function ChecklistView() {
       <section className="card">
         <div className="card-head">
           <h1>Daily Checklist</h1>
-          <button type="button" className="btn compact" onClick={() => setManage((value) => !value)}>{manage ? "Done" : "Customize"}</button>
+          <button type="button" className="btn compact" onClick={() => setManage((value) => !value)}>
+            {manage ? <Check {...compactIcon} /> : <SlidersHorizontal {...compactIcon} />}
+            {manage ? "Done" : "Customize"}
+          </button>
         </div>
         {error ? <p className="alert-error" role="alert">{error}</p> : null}
         <div className="date-row">
-          <button type="button" className="btn compact" onClick={() => setDate(shiftDate(date, -1))}>Previous</button>
+          <button type="button" className="btn compact" aria-label="Previous day" onClick={() => setDate(shiftDate(date, -1))}>
+            <ChevronLeft {...compactIcon} />
+            Previous
+          </button>
           <input type="date" value={date} aria-label="Checklist date" onChange={(event) => setDate(event.target.value)} />
-          <button type="button" className="btn compact" onClick={() => setDate(shiftDate(date, 1))}>Next</button>
+          <button type="button" className="btn compact" aria-label="Next day" onClick={() => setDate(shiftDate(date, 1))}>
+            Next
+            <ChevronRight {...compactIcon} />
+          </button>
         </div>
         <div className="stat-grid" aria-label="Today summary">
           <div className="stat-tile"><strong>{data?.summary.completed ?? 0}</strong><span>Done</span></div>
@@ -101,7 +112,10 @@ export default function ChecklistView() {
             }}
           >
             <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Add a habit" />
-            <button className="btn primary" type="submit">Add</button>
+            <button className="btn primary" type="submit">
+              <Plus {...controlIcon} />
+              Add
+            </button>
           </form>
         ) : null}
       </section>
