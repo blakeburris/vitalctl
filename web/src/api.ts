@@ -14,6 +14,7 @@ export interface PodStatus {
   targetLevel: number;
   currentTempF: number | null;
   targetTempF: number | null;
+  sides?: Partial<Record<PodSide, { powered: boolean; level: number }>>;
   error?: string;
 }
 

@@ -7,9 +7,9 @@ import {
   Plus,
   Power,
   PowerOff,
-  RotateCcw,
   Save,
   Snowflake,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -26,7 +26,10 @@ import type { ConnectionState } from "../App";
 import { thermalMode } from "../thermal";
 import { compactIcon, controlIcon } from "../ui/iconProps";
 import { useToast } from "../ui/ToastProvider";
+import { CURVE_PRESETS, type CurvePreset } from "./curvePresets";
+import OvernightCurveChart, { formatClock } from "./OvernightCurveChart";
 import PodActivityDrawer from "./PodActivityDrawer";
+import ThermalRail from "./ThermalRail";
 
 const SIDES: PodSide[] = ["left", "right", "solo"];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -69,7 +72,7 @@ export default function MattressView({
   const [loading, setLoading] = useState(!sharedPod);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmPreset, setConfirmPreset] = useState(false);
+  const [previewPreset, setPreviewPreset] = useState<CurvePreset | null>(null);
   const [pendingProfile, setPendingProfile] = useState<"weekday" | "weekend" | null>(null);
   const [logVersion, setLogVersion] = useState(0);
 
@@ -80,7 +83,6 @@ export default function MattressView({
   const isDirty = Boolean(schedule) && !pointsEqual(draft, savedPoints);
   dirtyRef.current = isDirty;
 
-  // Sync external updates from App's visibility-aware poll without clobbering active drag.
   useEffect(() => {
     if (!sharedPod) return;
     setStatus(sharedPod);
@@ -185,7 +187,7 @@ export default function MattressView({
     }
   }
 
-  function commitSlider(nextLevel: number) {
+  function commitRail(nextLevel: number) {
     draggingRef.current = false;
     const clamped = clampLevel(nextLevel);
     if (status && status.powered && status.level === clamped) return;
@@ -199,6 +201,7 @@ export default function MattressView({
 
   function switchProfile(next: "weekday" | "weekend") {
     if (next === profile) return;
+    setPreviewPreset(null);
     if (isDirty) {
       setPendingProfile(next);
       return;
@@ -215,12 +218,35 @@ export default function MattressView({
     if (schedule) setDraft(schedule.profiles[next]);
   }
 
+  function zoneChipSummary(option: PodSide): string {
+    const info = status?.sides?.[option];
+    if (!info) {
+      if (option === side && status) {
+        return status.powered ? formatLevel(status.level) : "Off";
+      }
+      return "—";
+    }
+    return info.powered ? formatLevel(info.level) : "Off";
+  }
+
+  function zoneChipTone(option: PodSide): string {
+    const info = status?.sides?.[option];
+    const isOn = info ? info.powered : option === side && Boolean(status?.powered);
+    const lvl = info ? info.level : level;
+    if (!isOn) return "off";
+    if (lvl <= -8) return "cool";
+    if (lvl >= 8) return "warm";
+    return "neutral";
+  }
+
   const combinedError = error ?? status?.error ?? null;
   const activeStageText = schedule?.activePoint
     ? `${formatClock(schedule.activePoint.time)} · ${formatLevel(schedule.activePoint.level)}${
         schedule.activePoint.label ? ` (${schedule.activePoint.label})` : ""
       }`
-    : "Daytime standby (starts tonight)";
+    : schedule?.nextPoint
+      ? `Daytime standby · Next ${formatClock(schedule.nextPoint.time)} (${formatLevel(schedule.nextPoint.level)})`
+      : "Daytime standby (starts tonight)";
 
   return (
     <div className="stack">
@@ -243,330 +269,407 @@ export default function MattressView({
                 ) : (
                   <Power {...compactIcon} />
                 )}
-                {loading ? "Loading…" : status?.powered ? (mode === "cool" ? "Cooling" : mode === "warm" ? "Heating" : "On") : "Off"}
+                {loading
+                  ? "Loading…"
+                  : status?.powered
+                    ? mode === "cool"
+                      ? "Cooling"
+                      : mode === "warm"
+                        ? "Heating"
+                        : "On"
+                    : "Off"}
               </span>
             </div>
           </div>
 
-        {combinedError ? (
-          <p className="alert-error" role="alert">
-            {combinedError}
-          </p>
-        ) : null}
-
-        <div className="control-section">
-          <p className="field-label" id="pod-side-label">Pod side</p>
-          <div className="segmented" role="tablist" aria-labelledby="pod-side-label">
-            {SIDES.map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="tab"
-                aria-selected={side === option}
-                className={side === option ? "active" : ""}
-                disabled={controlsDisabled}
-                onClick={() =>
-                  run(
-                    async () => {
-                      setSide(option);
-                      await api.podSide(option);
-                    },
-                    `Active side: ${option}`,
-                  )
-                }
-              >
-                {option}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div
-          className={`live-metric ${
-            !status?.powered ? "is-off" : mode === "cool" ? "is-cool" : mode === "warm" ? "is-warm" : ""
-          }`}
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          <div className="live-metric-top">
-            <p className="temp-kicker">
-              {status?.powered ? "Target cover level" : "Standby target (Pod off)"}
+          {combinedError ? (
+            <p className="alert-error" role="alert">
+              {combinedError}
             </p>
-            {busy ? <span className="muted">Updating…</span> : null}
-          </div>
-          <div className="temp-level">
-            {loading ? "—" : `${tempLabel} · ${tempF}`}
-          </div>
-          <p>
-            {status?.powered
-              ? "Active Eight Sleep target level mapped to approximate cover temperature."
-              : "Pod is off. Power on or adjust the slider to resume thermal control."}
-          </p>
-        </div>
+          ) : null}
 
-        <div className="control-section">
-          <p className="field-label" id="temp-slider-label">Adjust temperature</p>
-          <div className="slider-wrap">
-            <input
-              className="slider"
-              type="range"
-              min={-100}
-              max={100}
-              value={level}
-              aria-labelledby="temp-slider-label"
-              aria-valuetext={`${tempLabel}, approximately ${tempF}`}
+          <div className="control-section">
+            <p className="field-label" id="pod-side-label">Pod zones</p>
+            <div className="zone-chip-grid" role="tablist" aria-labelledby="pod-side-label">
+              {SIDES.map((option) => {
+                const tone = zoneChipTone(option);
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    role="tab"
+                    aria-selected={side === option}
+                    className={`zone-chip ${side === option ? "active" : ""} tone-${tone}`}
+                    disabled={controlsDisabled}
+                    onClick={() =>
+                      run(
+                        async () => {
+                          setSide(option);
+                          await api.podSide(option);
+                        },
+                        `Active zone: ${option}`,
+                        false,
+                        { side: option },
+                      )
+                    }
+                  >
+                    <span className="zone-chip-name">{option}</span>
+                    <span className="zone-chip-state">
+                      <span className={`zone-dot tone-${tone}`} aria-hidden="true" />
+                      {zoneChipSummary(option)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            className={`live-metric ${
+              !status?.powered ? "is-off" : mode === "cool" ? "is-cool" : mode === "warm" ? "is-warm" : ""
+            }`}
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <div className="live-metric-top">
+              <p className="temp-kicker">
+                {status?.powered ? "Target cover level" : "Standby target (Pod off)"}
+              </p>
+              {busy ? <span className="muted">Updating…</span> : null}
+            </div>
+            <div className="temp-level">
+              {loading ? "—" : `${tempLabel} · ${tempF}`}
+            </div>
+            <p>
+              {status?.powered
+                ? "Active Eight Sleep target level mapped to approximate cover temperature."
+                : "Pod is off. Power on or slide the thermal rail to resume control."}
+            </p>
+          </div>
+
+          <div className="control-section">
+            <p className="field-label" id="temp-slider-label">Adjust temperature</p>
+            <ThermalRail
+              level={level}
+              powered={Boolean(status?.powered)}
               disabled={controlsDisabled}
-              onPointerDown={() => {
+              labelledBy="temp-slider-label"
+              onDragStart={() => {
                 draggingRef.current = true;
               }}
-              onChange={(event) => {
-                const next = clampLevel(Number(event.target.value));
+              onPreview={(next) => {
                 setLevel(next);
                 onPodChange?.(status ? { ...status, powered: true, level: next } : null, next);
               }}
-              onPointerUp={(event) => commitSlider(Number(event.currentTarget.value))}
-              onTouchCancel={(event) => commitSlider(Number(event.currentTarget.value))}
-              onKeyUp={(event) => {
-                if (
-                  ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(
-                    event.key,
-                  )
-                ) {
-                  commitSlider(Number(event.currentTarget.value));
-                }
-              }}
+              onCommit={commitRail}
             />
+            <div className="step-grid">
+              {[-10, -2, 2, 10].map((delta) => {
+                const next = clampLevel(level + delta);
+                const atLimit = status?.powered && next === level;
+                return (
+                  <button
+                    key={delta}
+                    type="button"
+                    className="btn"
+                    disabled={controlsDisabled || atLimit}
+                    onClick={() =>
+                      run(
+                        () => api.podTemp(next, side),
+                        `Target set to ${formatLevel(next)}`,
+                        false,
+                        { powered: true, level: next },
+                      )
+                    }
+                  >
+                    {delta > 0 ? `+${delta}` : delta}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="slider-scale">
-            <span>Cool −100</span>
-            <span>Neutral 0</span>
-            <span>Warm +100</span>
+
+          <div className="action-toolbar">
+            {status?.powered ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={controlsDisabled}
+                onClick={() =>
+                  run(() => api.podOff(side), "Pod powered off", false, { powered: false })
+                }
+              >
+                <PowerOff {...controlIcon} />
+                Power off
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={controlsDisabled}
+                onClick={() =>
+                  run(() => api.podOn(side), "Pod powered on", false, { powered: true })
+                }
+              >
+                <Power {...controlIcon} />
+                Power on
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn warm"
+              disabled={controlsDisabled}
+              onClick={() =>
+                run(() => api.podTemp(25, side), "Pre-heating to +25", false, {
+                  powered: true,
+                  level: 25,
+                })
+              }
+            >
+              <Flame {...controlIcon} />
+              Pre-heat (+25)
+            </button>
+            <button
+              type="button"
+              className="btn cool"
+              disabled={controlsDisabled}
+              onClick={() =>
+                run(() => api.podTemp(-35, side), "Cooling to -35", false, {
+                  powered: true,
+                  level: -35,
+                })
+              }
+            >
+              <Snowflake {...controlIcon} />
+              Cool dip (−35)
+            </button>
           </div>
-          <div className="step-grid">
-            {[-10, -2, 2, 10].map((delta) => {
-              const next = clampLevel(level + delta);
-              const atLimit = status?.powered && next === level;
-              return (
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <h2>Overnight curve</h2>
+            <button
+              type="button"
+              className="btn compact"
+              disabled={controlsDisabled}
+              onClick={() =>
+                run(
+                  () => (schedule?.state.paused ? api.resumeSchedule() : api.pauseSchedule()),
+                  schedule?.state.paused ? "Schedule resumed" : "Schedule paused",
+                )
+              }
+            >
+              {schedule?.state.paused ? <Play {...compactIcon} /> : <Pause {...compactIcon} />}
+              {schedule?.state.paused ? "Resume schedule" : "Pause schedule"}
+            </button>
+          </div>
+
+          <div className={`schedule-banner ${schedule?.state.paused ? "paused" : ""}`}>
+            <span className="heading-with-icon">
+              <Clock {...compactIcon} />
+              {schedule?.state.paused
+                ? "Schedule paused — automatic stage changes are suspended."
+                : `Tonight (${schedule?.currentProfile ?? "weekday"}): ${activeStageText}`}
+            </span>
+            {isDirty ? <span className="dirty-pill">Unsaved changes</span> : null}
+          </div>
+
+          <div className="control-section">
+            <p className="field-label" id="schedule-profile-label">Edit profile</p>
+            <div className="segmented" role="tablist" aria-labelledby="schedule-profile-label">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={profile === "weekday"}
+                className={profile === "weekday" ? "active" : ""}
+                disabled={busy}
+                onClick={() => switchProfile("weekday")}
+              >
+                Weekday
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={profile === "weekend"}
+                className={profile === "weekend" ? "active" : ""}
+                disabled={busy}
+                onClick={() => switchProfile("weekend")}
+              >
+                Weekend
+              </button>
+            </div>
+          </div>
+
+          {/* 1-click presets with live chart preview */}
+          <div className="control-section">
+            <p className="field-label">Curve presets (preview before applying)</p>
+            <div className="preset-row">
+              {CURVE_PRESETS.map((preset) => (
                 <button
-                  key={delta}
+                  key={preset.id}
                   type="button"
-                  className="btn"
-                  disabled={controlsDisabled || atLimit}
+                  className={`btn compact ${previewPreset?.id === preset.id ? "cool" : "ghost"}`}
+                  disabled={busy}
                   onClick={() =>
-                    run(
-                      () => api.podTemp(next, side),
-                      `Target set to ${formatLevel(next)}`,
-                      false,
-                      { powered: true, level: next },
-                    )
+                    setPreviewPreset((curr) => (curr?.id === preset.id ? null : preset))
                   }
                 >
-                  {delta > 0 ? `+${delta}` : delta}
+                  <Sparkles {...compactIcon} />
+                  {preset.name}
                 </button>
+              ))}
+            </div>
+          </div>
+
+          {previewPreset ? (
+            <div className="preset-preview-bar" role="region" aria-label="Preset preview">
+              <div>
+                <strong>Previewing {previewPreset.name}</strong>
+                <p className="muted">{previewPreset.summary}</p>
+              </div>
+              <div className="confirm-actions">
+                <button
+                  type="button"
+                  className="btn compact"
+                  onClick={() => setPreviewPreset(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn compact"
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    const nextPoints = previewPreset[profile];
+                    setDraft(nextPoints);
+                    setPreviewPreset(null);
+                    pushToast(`Loaded ${previewPreset.name} into ${profile} draft`, "info");
+                  }}
+                >
+                  Load into {profile}
+                </button>
+                <button
+                  type="button"
+                  className="btn primary compact"
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    const chosen = previewPreset;
+                    setPreviewPreset(null);
+                    void run(
+                      async () => {
+                        await api.saveProfile("weekday", chosen.weekday);
+                        await api.saveProfile("weekend", chosen.weekend);
+                      },
+                      `Applied ${chosen.name} to Weekday & Weekend`,
+                      true,
+                    );
+                  }}
+                >
+                  Apply to both
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {pendingProfile ? (
+            <div className="confirm-bar" role="alert">
+              <span>Discard unsaved {profile} edits and switch to {pendingProfile}?</span>
+              <div className="confirm-actions">
+                <button type="button" className="btn compact" onClick={() => setPendingProfile(null)}>
+                  Keep editing
+                </button>
+                <button type="button" className="btn warm compact" onClick={confirmDiscardAndSwitch}>
+                  Discard
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <OvernightCurveChart
+            points={draft}
+            previewPoints={previewPreset ? previewPreset[profile] : null}
+            disabled={busy}
+            onStageChange={(originalIndex, nextTime, nextLevel) => {
+              setDraft((prev) => {
+                const copy = [...prev];
+                if (!copy[originalIndex]) return prev;
+                copy[originalIndex] = { ...copy[originalIndex], time: nextTime, level: nextLevel };
+                return copy;
+              });
+            }}
+          />
+
+          {invalidCount > 0 ? (
+            <p className="alert-error" role="alert">
+              Fix {invalidCount} invalid stage {invalidCount === 1 ? "entry" : "entries"} (valid HH:MM time and level between −100 and +100) before saving.
+            </p>
+          ) : null}
+
+          <div className="curve-editor">
+            {draft.length === 0 ? (
+              <div className="empty-state">
+                <p>No stages in this profile. Add a stage or preview a curve preset above.</p>
+              </div>
+            ) : null}
+            {draft.map((point, index) => {
+              const valid = isPointValid(point);
+              return (
+                <div className={`curve-row ${valid ? "" : "invalid"}`} key={point.id ?? `draft-${index}`}>
+                  <input
+                    type="time"
+                    value={point.time}
+                    aria-label={`Stage ${index + 1} time`}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const next = [...draft];
+                      next[index] = { ...point, time: event.target.value };
+                      setDraft(next);
+                    }}
+                  />
+                  <input
+                    type="number"
+                    min={-100}
+                    max={100}
+                    value={Number.isFinite(point.level) ? point.level : ""}
+                    aria-label={`Stage ${index + 1} level`}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      const parsed = raw === "" ? Number.NaN : Number(raw);
+                      const next = [...draft];
+                      next[index] = { ...point, level: parsed };
+                      setDraft(next);
+                    }}
+                  />
+                  <input
+                    className="stage-label"
+                    type="text"
+                    value={point.label ?? ""}
+                    placeholder="Stage label"
+                    aria-label={`Stage ${index + 1} label`}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const next = [...draft];
+                      next[index] = { ...point, label: event.target.value };
+                      setDraft(next);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn ghost compact remove-stage"
+                    disabled={busy}
+                    onClick={() => setDraft(draft.filter((_, i) => i !== index))}
+                  >
+                    <Trash2 {...compactIcon} />
+                    Remove
+                  </button>
+                </div>
               );
             })}
           </div>
-        </div>
 
-        <div className="action-toolbar">
-          {status?.powered ? (
-            <button
-              type="button"
-              className="btn"
-              disabled={controlsDisabled}
-              onClick={() =>
-                run(() => api.podOff(side), "Pod powered off", false, { powered: false })
-              }
-            >
-              <PowerOff {...controlIcon} />
-              Power off
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn primary"
-              disabled={controlsDisabled}
-              onClick={() =>
-                run(() => api.podOn(side), "Pod powered on", false, { powered: true })
-              }
-            >
-              <Power {...controlIcon} />
-              Power on
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn warm"
-            disabled={controlsDisabled}
-            onClick={() =>
-              run(() => api.podTemp(25, side), "Pre-heating to +25", false, {
-                powered: true,
-                level: 25,
-              })
-            }
-          >
-            <Flame {...controlIcon} />
-            Pre-heat (+25)
-          </button>
-          <button
-            type="button"
-            className="btn cool"
-            disabled={controlsDisabled}
-            onClick={() =>
-              run(() => api.podTemp(-35, side), "Cooling to -35", false, {
-                powered: true,
-                level: -35,
-              })
-            }
-          >
-            <Snowflake {...controlIcon} />
-            Cool dip (−35)
-          </button>
-        </div>
-      </section>
-
-      <section className="card">
-        <div className="card-head">
-          <h2>Overnight curve</h2>
-          <button
-            type="button"
-            className="btn compact"
-            disabled={controlsDisabled}
-            onClick={() =>
-              run(
-                () => (schedule?.state.paused ? api.resumeSchedule() : api.pauseSchedule()),
-                schedule?.state.paused ? "Schedule resumed" : "Schedule paused",
-              )
-            }
-          >
-            {schedule?.state.paused ? <Play {...compactIcon} /> : <Pause {...compactIcon} />}
-            {schedule?.state.paused ? "Resume schedule" : "Pause schedule"}
-          </button>
-        </div>
-
-        <div className={`schedule-banner ${schedule?.state.paused ? "paused" : ""}`}>
-          <span className="heading-with-icon">
-            <Clock {...compactIcon} />
-            {schedule?.state.paused
-              ? "Schedule paused — automatic stage changes are suspended."
-              : `Tonight (${schedule?.currentProfile ?? "weekday"}): ${activeStageText}`}
-          </span>
-          {isDirty ? <span className="dirty-pill">Unsaved changes</span> : null}
-        </div>
-
-        <div className="control-section">
-          <p className="field-label" id="schedule-profile-label">Edit profile</p>
-          <div className="segmented" role="tablist" aria-labelledby="schedule-profile-label">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={profile === "weekday"}
-              className={profile === "weekday" ? "active" : ""}
-              disabled={busy}
-              onClick={() => switchProfile("weekday")}
-            >
-              Weekday
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={profile === "weekend"}
-              className={profile === "weekend" ? "active" : ""}
-              disabled={busy}
-              onClick={() => switchProfile("weekend")}
-            >
-              Weekend
-            </button>
-          </div>
-        </div>
-
-        {pendingProfile ? (
-          <div className="confirm-bar" role="alert">
-            <span>Discard unsaved {profile} edits and switch to {pendingProfile}?</span>
-            <div className="confirm-actions">
-              <button type="button" className="btn compact" onClick={() => setPendingProfile(null)}>
-                Keep editing
-              </button>
-              <button type="button" className="btn warm compact" onClick={confirmDiscardAndSwitch}>
-                Discard
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        <CurveChart points={draft} />
-
-        {invalidCount > 0 ? (
-          <p className="alert-error" role="alert">
-            Fix {invalidCount} invalid stage {invalidCount === 1 ? "entry" : "entries"} (valid HH:MM time and level between −100 and +100) before saving.
-          </p>
-        ) : null}
-
-        <div className="curve-editor">
-          {draft.length === 0 ? (
-            <div className="empty-state">
-              <p>No stages in this profile. Add a stage or load the Winter Warm-Up preset.</p>
-            </div>
-          ) : null}
-          {draft.map((point, index) => {
-            const valid = isPointValid(point);
-            return (
-              <div className={`curve-row ${valid ? "" : "invalid"}`} key={point.id ?? `draft-${index}`}>
-                <input
-                  type="time"
-                  value={point.time}
-                  aria-label={`Stage ${index + 1} time`}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const next = [...draft];
-                    next[index] = { ...point, time: event.target.value };
-                    setDraft(next);
-                  }}
-                />
-                <input
-                  type="number"
-                  min={-100}
-                  max={100}
-                  value={Number.isFinite(point.level) ? point.level : ""}
-                  aria-label={`Stage ${index + 1} level`}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const raw = event.target.value;
-                    const parsed = raw === "" ? Number.NaN : Number(raw);
-                    const next = [...draft];
-                    next[index] = { ...point, level: parsed };
-                    setDraft(next);
-                  }}
-                />
-                <input
-                  className="stage-label"
-                  type="text"
-                  value={point.label ?? ""}
-                  placeholder="Stage label"
-                  aria-label={`Stage ${index + 1} label`}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const next = [...draft];
-                    next[index] = { ...point, label: event.target.value };
-                    setDraft(next);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn ghost compact remove-stage"
-                  disabled={busy}
-                  onClick={() => setDraft(draft.filter((_, i) => i !== index))}
-                >
-                  <Trash2 {...compactIcon} />
-                  Remove
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="action-row curve-actions">
-          <div className="curve-actions-group">
+          <div className="action-row curve-actions">
             <button
               type="button"
               className="btn"
@@ -578,205 +681,24 @@ export default function MattressView({
             </button>
             <button
               type="button"
-              className="btn ghost"
-              disabled={controlsDisabled}
-              onClick={() => setConfirmPreset((value) => !value)}
+              className="btn primary"
+              disabled={controlsDisabled || invalidCount > 0 || !isDirty}
+              onClick={() =>
+                run(
+                  () => api.saveProfile(profile, draft),
+                  `Saved ${profile} curve`,
+                  true,
+                )
+              }
             >
-              <RotateCcw {...compactIcon} />
-              Winter Warm-Up preset
+              <Save {...controlIcon} />
+              {busy ? "Saving…" : "Save curve"}
             </button>
           </div>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={controlsDisabled || invalidCount > 0 || !isDirty}
-            onClick={() =>
-              run(
-                () => api.saveProfile(profile, draft),
-                `Saved ${profile} curve`,
-                true,
-              )
-            }
-          >
-            <Save {...controlIcon} />
-            {busy ? "Saving…" : "Save curve"}
-          </button>
-        </div>
-
-        {confirmPreset ? (
-          <div className="confirm-bar" role="alert">
-            <span>Overwrite both Weekday and Weekend schedules with the default Winter Warm-Up preset?</span>
-            <div className="confirm-actions">
-              <button type="button" className="btn compact" onClick={() => setConfirmPreset(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn warm compact"
-                disabled={controlsDisabled}
-                onClick={() => {
-                  setConfirmPreset(false);
-                  void run(() => api.warmup(), "Winter Warm-Up preset loaded", true);
-                }}
-              >
-                Reset schedules
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </section>
+        </section>
       </div>
 
       <PodActivityDrawer refreshKey={logVersion} />
-    </div>
-  );
-}
-
-function curvePointColor(level: number): string {
-  if (level <= -8) return "var(--cool-2)";
-  if (level >= 8) return "var(--heat)";
-  return "var(--violet)";
-}
-
-function formatClock(time: string): string {
-  if (!TIME_RE.test(time)) return "Invalid";
-  const [hours, minutes] = time.split(":").map(Number);
-  const suffix = hours >= 12 ? "PM" : "AM";
-  const hour12 = hours % 12 || 12;
-  return `${hour12}:${String(minutes).padStart(2, "0")} ${suffix}`;
-}
-
-function CurveChart({ points }: { points: SchedulePoint[] }) {
-  const width = 560;
-  const height = 220;
-  const [selected, setSelected] = useState<number | null>(null);
-
-  const validPoints = points.filter(isPointValid);
-  const overnightMinutes = (time: string) => {
-    const [h, m] = time.split(":").map(Number);
-    const minutes = h * 60 + m;
-    return minutes < 12 * 60 ? minutes + 24 * 60 : minutes;
-  };
-  const sorted = [...validPoints].sort((a, b) => overnightMinutes(a.time) - overnightMinutes(b.time));
-  const windowStart = 18 * 60;
-  const windowEnd = 36 * 60;
-  const plot = { left: 48, right: width - 20, top: 24, bottom: height - 32 };
-  const coords = sorted.map((point) => {
-    const minutes = Math.max(windowStart, Math.min(windowEnd, overnightMinutes(point.time)));
-    const x = plot.left + ((minutes - windowStart) / (windowEnd - windowStart)) * (plot.right - plot.left);
-    const y = plot.top + ((100 - clampLevel(point.level)) / 200) * (plot.bottom - plot.top);
-    return { x, y, point };
-  });
-
-  // Draw a step function to accurately reflect 15-minute discrete stage holds.
-  let stepLine = "";
-  if (coords.length > 0) {
-    stepLine = `M${coords[0].x},${coords[0].y}`;
-    for (let i = 1; i < coords.length; i += 1) {
-      stepLine += ` H${coords[i].x} V${coords[i].y}`;
-    }
-    stepLine += ` H${plot.right}`;
-  }
-  const zeroY = (plot.top + plot.bottom) / 2;
-  const area = coords.length
-    ? `${stepLine} L${plot.right},${zeroY} L${coords[0].x},${zeroY} Z`
-    : "";
-  const activeCoord = selected !== null ? coords[selected] ?? null : coords[0] ?? null;
-
-  if (coords.length === 0) {
-    return (
-      <div className="empty-state curve-chart-wrap">
-        <p>Add a valid stage (HH:MM and level −100 to +100) to preview the overnight curve.</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="curve-chart-wrap">
-      <svg
-        className="curve-chart"
-        viewBox={`0 0 ${width} ${height}`}
-        role="img"
-        aria-label="Overnight temperature step curve from 6 PM to noon"
-      >
-        <defs>
-          <linearGradient id="curve-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--heat)" stopOpacity="0.24" />
-            <stop offset="50%" stopColor="var(--violet)" stopOpacity="0.1" />
-            <stop offset="100%" stopColor="var(--cool-2)" stopOpacity="0.1" />
-          </linearGradient>
-          <linearGradient id="curve-stroke" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--heat)" />
-            <stop offset="50%" stopColor="var(--violet)" />
-            <stop offset="100%" stopColor="var(--cool-2)" />
-          </linearGradient>
-        </defs>
-        {[100, 0, -100].map((lvl) => {
-          const y = plot.top + ((100 - lvl) / 200) * (plot.bottom - plot.top);
-          return (
-            <g key={lvl}>
-              <line
-                x1={plot.left}
-                y1={y}
-                x2={plot.right}
-                y2={y}
-                stroke={lvl === 0 ? "var(--chart-axis)" : "var(--chart-grid)"}
-              />
-              <text x={8} y={y + 4} fill="var(--muted)" fontSize="13">
-                {lvl > 0 ? `+${lvl}` : lvl}
-              </text>
-            </g>
-          );
-        })}
-        <line x1={plot.left} y1={zeroY} x2={plot.right} y2={zeroY} stroke="var(--chart-axis)" strokeDasharray="4 5" />
-        {area ? <path d={area} fill="url(#curve-fill)" /> : null}
-        {stepLine ? <path d={stepLine} fill="none" stroke="url(#curve-stroke)" strokeWidth="3" strokeLinejoin="round" /> : null}
-        {coords.map((c, index) => {
-          const isSelected = activeCoord === c;
-          const prev = index > 0 ? coords[index - 1] : null;
-          const crowded = prev !== null && Math.abs(c.x - prev.x) < 74;
-          const labelY =
-            c.point.level < 0
-              ? Math.min(height - 10, c.y + (crowded ? 34 : 22))
-              : Math.max(16, c.y - (crowded ? 28 : 14));
-          return (
-            <g
-              key={`${c.point.time}-${c.point.level}-${index}`}
-              tabIndex={0}
-              role="button"
-              aria-label={`${formatClock(c.point.time)}: ${formatLevel(c.point.level)} ${c.point.label ?? ""}`}
-              style={{ cursor: "pointer" }}
-              onMouseEnter={() => setSelected(index)}
-              onFocus={() => setSelected(index)}
-              onClick={() => setSelected(index)}
-            >
-              <circle cx={c.x} cy={c.y} r={18} fill="transparent" />
-              <circle
-                cx={c.x}
-                cy={c.y}
-                r={isSelected ? 8 : 6}
-                fill="var(--surface)"
-                stroke={curvePointColor(c.point.level)}
-                strokeWidth="2.5"
-              />
-              <text x={c.x} y={labelY} textAnchor="middle" fill="var(--text)" fontSize="13">
-                {formatClock(c.point.time)}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      {activeCoord ? (
-        <div className="curve-chart-detail" aria-live="polite">
-          <span>
-            <strong>{formatClock(activeCoord.point.time)}</strong>
-            {activeCoord.point.label ? ` · ${activeCoord.point.label}` : ""}
-          </span>
-          <span>
-            {formatLevel(activeCoord.point.level)} ({levelToF(activeCoord.point.level)}°F)
-          </span>
-        </div>
-      ) : null}
     </div>
   );
 }

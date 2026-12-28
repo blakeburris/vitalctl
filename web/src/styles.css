@@ -1026,41 +1026,270 @@ h3 {
   line-height: var(--leading-normal);
 }
 
-.slider-wrap {
+/* ——— Dual-zone chips & custom tactile thermal rail ——— */
+
+.zone-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.zone-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.zone-chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface-control);
+  color: var(--text);
+}
+
+.zone-chip.active {
+  color: var(--text);
+  background: var(--cool-tint);
+  border-color: var(--cool-border);
+}
+
+.zone-chip.active.tone-warm {
+  background: var(--heat-tint);
+  border-color: var(--heat-border);
+}
+
+.zone-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.zone-chip-name {
+  text-transform: capitalize;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+}
+
+.zone-chip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+}
+
+.zone-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+
+.zone-dot.tone-cool {
+  background: var(--cool-2);
+}
+
+.zone-dot.tone-warm {
+  background: var(--heat);
+}
+
+.zone-dot.tone-neutral {
+  background: var(--violet);
+}
+
+.thermal-rail-shell {
+  --thermal-intensity: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.thermal-rail-shell.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.thermal-rail {
+  position: relative;
+  height: 52px;
   display: flex;
   align-items: center;
-  min-height: var(--control-h);
-  margin: var(--space-2) 0 var(--space-1);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  border-radius: var(--radius-md);
+  padding: 0 14px;
 }
 
-.slider {
-  appearance: none;
-  width: 100%;
-  height: 12px;
+.thermal-rail-shell.is-dragging .thermal-rail {
+  cursor: grabbing;
+}
+
+.thermal-rail-aura {
+  position: absolute;
+  inset: 4px 8px;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--cool-2) 0%, var(--violet) 50%, var(--heat) 100%);
-  cursor: pointer;
+  pointer-events: none;
+  opacity: calc(var(--thermal-intensity) * 0.48);
+  filter: blur(14px);
+  transition: opacity 220ms ease, background 220ms ease;
 }
 
-.slider::-webkit-slider-thumb {
-  appearance: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--text);
-  border: 3px solid var(--cool);
-  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.2), 0 8px 18px rgba(0, 0, 0, 0.4);
-  cursor: grab;
+.thermal-rail-shell.tone-cool .thermal-rail-aura {
+  background: radial-gradient(circle at center, var(--cool-2), transparent 72%);
 }
 
-.slider::-moz-range-thumb {
-  width: 28px;
-  height: 28px;
+.thermal-rail-shell.tone-warm .thermal-rail-aura {
+  background: radial-gradient(circle at center, var(--heat), transparent 72%);
+}
+
+.thermal-rail-shell.tone-neutral .thermal-rail-aura {
+  background: radial-gradient(circle at center, var(--violet), transparent 72%);
+}
+
+.thermal-rail-groove {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, rgba(4, 6, 10, 0.92), rgba(19, 25, 34, 0.9));
+  border: 1px solid var(--line-strong);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.thermal-rail-center {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(248, 250, 252, 0.25);
+  z-index: 2;
+}
+
+.thermal-rail-fill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: var(--radius-pill);
+  transition: background 180ms ease;
+  z-index: 1;
+}
+
+.thermal-rail-fill.tone-cool {
+  background: linear-gradient(90deg, var(--cool-2), rgba(56, 189, 248, 0.55));
+}
+
+.thermal-rail-fill.tone-warm {
+  background: linear-gradient(90deg, rgba(251, 113, 133, 0.55), var(--heat));
+}
+
+.thermal-rail-fill.tone-neutral {
+  background: rgba(129, 140, 248, 0.55);
+}
+
+.thermal-rail-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.thermal-rail-ticks .tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  background: rgba(248, 250, 252, 0.22);
+}
+
+.thermal-rail-ticks .tick.major {
+  height: 14px;
+  width: 1.5px;
+  background: rgba(248, 250, 252, 0.38);
+}
+
+.thermal-rail-thumb {
+  position: absolute;
+  top: 50%;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
+  transform: translate(-50%, -50%);
   background: var(--text);
   border: 3px solid var(--cool);
-  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.2);
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.2), 0 8px 20px rgba(0, 0, 0, 0.5);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 4;
+  transition: transform 120ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.thermal-rail-thumb.tone-warm {
+  border-color: var(--heat);
+  box-shadow: 0 0 0 6px rgba(251, 113, 133, 0.24), 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+.thermal-rail-thumb.tone-neutral {
+  border-color: var(--violet);
+  box-shadow: 0 0 0 6px rgba(129, 140, 248, 0.2), 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+.thermal-rail-shell.is-dragging .thermal-rail-thumb {
+  transform: translate(-50%, -50%) scale(1.1);
+}
+
+.thermal-rail-thumb-pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bg-deep);
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.preset-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cool-border);
+  background: var(--cool-tint);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.curve-chart.is-dragging {
+  cursor: grabbing;
+}
+
+.curve-handle {
   cursor: grab;
+  touch-action: none;
+}
+
+.curve-handle.dragging {
+  cursor: grabbing;
 }
 
 .slider-scale {
