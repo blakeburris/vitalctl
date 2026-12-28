@@ -23,6 +23,8 @@ const tooltipProps = {
   cursor: { stroke: "rgba(232,237,245,0.18)", strokeWidth: 1 },
 };
 
+const chartAnim = { isAnimationActive: false };
+
 export default function BiometricsView() {
   const [trends, setTrends] = useState<TrendPoint[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutPoint[]>([]);
@@ -65,8 +67,8 @@ export default function BiometricsView() {
             <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
             <Tooltip {...tooltipProps} />
             <Legend />
-            <Line type="monotone" dataKey="hrv" name="HRV ms" stroke="#22d3ee" dot={false} strokeWidth={2.2} />
-            <Line type="monotone" dataKey="rhr" name="RHR bpm" stroke="#fb7185" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="hrv" name="HRV ms" stroke="#22d3ee" dot={false} strokeWidth={2.2} {...chartAnim} />
+            <Line type="monotone" dataKey="rhr" name="RHR bpm" stroke="#fb7185" dot={false} strokeWidth={2.2} {...chartAnim} />
           </LineChart>
         </ChartFrame>
       </section>
@@ -79,10 +81,10 @@ export default function BiometricsView() {
             <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
             <Tooltip {...tooltipProps} />
             <Legend />
-            <Bar dataKey="deep" stackId="sleep" fill="#818cf8" name="Deep" />
-            <Bar dataKey="rem" stackId="sleep" fill="#22d3ee" name="REM" />
-            <Bar dataKey="light" stackId="sleep" fill="#38bdf8" name="Light" />
-            <Bar dataKey="awake" stackId="sleep" fill="#fb7185" name="Awake" />
+            <Bar dataKey="deep" stackId="sleep" fill="#818cf8" name="Deep" {...chartAnim} />
+            <Bar dataKey="rem" stackId="sleep" fill="#22d3ee" name="REM" {...chartAnim} />
+            <Bar dataKey="light" stackId="sleep" fill="#38bdf8" name="Light" {...chartAnim} />
+            <Bar dataKey="awake" stackId="sleep" fill="#fb7185" name="Awake" {...chartAnim} />
           </BarChart>
         </ChartFrame>
       </section>
@@ -95,8 +97,8 @@ export default function BiometricsView() {
             <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
             <Tooltip {...tooltipProps} />
             <Legend />
-            <Line type="monotone" dataKey="strain" name="Day strain" stroke="#fb7185" dot={false} strokeWidth={2.2} />
-            <Line type="monotone" dataKey="recovery" name="Recovery %" stroke="#34d399" dot={false} strokeWidth={2.2} />
+            <Line type="monotone" dataKey="strain" name="Day strain" stroke="#fb7185" dot={false} strokeWidth={2.2} {...chartAnim} />
+            <Line type="monotone" dataKey="recovery" name="Recovery %" stroke="#34d399" dot={false} strokeWidth={2.2} {...chartAnim} />
           </LineChart>
         </ChartFrame>
         <ul className="workout-list">

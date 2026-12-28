@@ -975,7 +975,24 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   .meta-pill { grid-area: meta; }
   .nav {
     grid-area: nav;
-    justify-content: stretch;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex-wrap: nowrap;
+    width: 100%;
+    gap: var(--space-1);
+  }
+
+  .nav a {
+    justify-content: center;
+    min-width: 0;
+    padding: var(--space-2) var(--space-1);
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+  }
+
+  .nav a svg {
+    width: 18px;
+    height: 18px;
   }
 
   .brand p {
