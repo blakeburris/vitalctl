@@ -4,6 +4,16 @@ interface TooltipEntry {
   name?: string;
   value?: number | string | null;
   color?: string;
+  unit?: string;
+}
+
+function formatTooltipValue(value: number | string | null | undefined, unit?: string): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "number") {
+    const rounded = Math.round(value * 10) / 10;
+    return `${rounded}${unit ?? ""}`;
+  }
+  return `${value}${unit ?? ""}`;
 }
 
 export default function ChartTooltip({
@@ -26,7 +36,7 @@ export default function ChartTooltip({
     wrapper.style.marginLeft = "0px";
     wrapper.style.marginTop = "0px";
     const rect = node.getBoundingClientRect();
-    const pad = 10;
+    const pad = 12;
     let dx = 0;
     let dy = 0;
     if (rect.right > window.innerWidth - pad) dx = window.innerWidth - pad - rect.right;
@@ -45,9 +55,12 @@ export default function ChartTooltip({
       <ul>
         {payload.map((entry) => (
           <li key={String(entry.name)}>
-            <span className="chart-tooltip-swatch" style={{ background: entry.color ?? "#e8edf5" }} />
+            <span
+              className="chart-tooltip-swatch"
+              style={{ background: entry.color ?? "var(--text)" }}
+            />
             <span className="chart-tooltip-name">{entry.name}</span>
-            <strong>{entry.value ?? "—"}</strong>
+            <strong>{formatTooltipValue(entry.value, entry.unit)}</strong>
           </li>
         ))}
       </ul>

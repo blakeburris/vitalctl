@@ -1,6 +1,28 @@
-import { useEffect, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Plus, SlidersHorizontal } from "lucide-react";
-import { api, shiftDate, todayLocal, type ChecklistItem, type ChecklistResponse, type CorrelationRow } from "../api";
+import { useEffect, useRef, useState } from "react";
+import {
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import {
+  api,
+  isValidDate,
+  shiftDate,
+  todayLocal,
+  type ChecklistItem,
+  type ChecklistResponse,
+  type CorrelationRow,
+} from "../api";
+import CorrelationCard from "../ui/CorrelationCard";
 import { compactIcon, controlIcon } from "../ui/iconProps";
 
 export default function ChecklistView() {
@@ -11,136 +33,332 @@ export default function ChecklistView() {
   const [editing, setEditing] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
   const [manage, setManage] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const savingRenameRef = useRef(false);
 
-  async function refresh(nextDate = date) {
-    const [day, corr] = await Promise.all([api.checklist(nextDate), api.correlations()]);
+  async function refresh(nextDate = date, includeArchived = manage, signal?: AbortSignal) {
+    const safeDate = isValidDate(nextDate) ? nextDate : todayLocal();
+    const [day, corr] = await Promise.all([
+      api.checklist(safeDate, includeArchived, signal),
+      api.correlations(signal),
+    ]);
+    if (signal?.aborted) return;
     setData(day);
     setCorrelations(corr);
+    setLoading(false);
   }
 
   useEffect(() => {
-    refresh().catch((err: Error) => setError(err.message));
-  }, [date]);
+    const controller = new AbortController();
+    setError(null);
+    refresh(date, manage, controller.signal).catch((err: Error) => {
+      if (err.name === "AbortError") return;
+      setLoading(false);
+      setError(err.message);
+    });
+    return () => controller.abort();
+  }, [date, manage]);
 
   async function run(action: () => Promise<unknown>) {
+    setBusy(true);
     setError(null);
     try {
       await action();
-      await refresh();
+      await refresh(date, manage);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   }
 
+  async function commitRename(id: number) {
+    if (savingRenameRef.current) return;
+    const trimmed = editName.trim();
+    setEditing(null);
+    if (!trimmed) return;
+    savingRenameRef.current = true;
+    try {
+      await run(() => api.patchItem(id, { name: trimmed }));
+    } finally {
+      savingRenameRef.current = false;
+    }
+  }
+
+  const today = todayLocal();
+  const isToday = date === today;
   const items = data?.items ?? [];
+  const archivedItems = (data?.catalog ?? []).filter((item) => Boolean(item.archived));
 
   return (
     <div className="grid-2">
       <section className="card">
         <div className="card-head">
-          <h1>Daily Checklist</h1>
-          <button type="button" className="btn compact" onClick={() => setManage((value) => !value)}>
-            {manage ? <Check {...compactIcon} /> : <SlidersHorizontal {...compactIcon} />}
-            {manage ? "Done" : "Customize"}
-          </button>
+          <h1>Daily checklist</h1>
+          <div className="badge-group">
+            {!isToday ? (
+              <button
+                type="button"
+                className="btn ghost compact"
+                disabled={busy}
+                onClick={() => setDate(today)}
+              >
+                <Calendar {...compactIcon} />
+                Today
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn compact"
+              disabled={busy}
+              onClick={() => {
+                setEditing(null);
+                setManage((value) => !value);
+              }}
+            >
+              {manage ? <Check {...compactIcon} /> : <SlidersHorizontal {...compactIcon} />}
+              {manage ? "Done" : "Customize"}
+            </button>
+          </div>
         </div>
-        {error ? <p className="alert-error" role="alert">{error}</p> : null}
+
+        {error ? (
+          <p className="alert-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+
         <div className="date-row">
-          <button type="button" className="btn compact" aria-label="Previous day" onClick={() => setDate(shiftDate(date, -1))}>
+          <button
+            type="button"
+            className="btn compact"
+            aria-label="Previous day"
+            disabled={busy}
+            onClick={() => setDate(shiftDate(date, -1))}
+          >
             <ChevronLeft {...compactIcon} />
-            Previous
+            <span className="date-btn-label">Previous</span>
           </button>
-          <input type="date" value={date} aria-label="Checklist date" onChange={(event) => setDate(event.target.value)} />
-          <button type="button" className="btn compact" aria-label="Next day" onClick={() => setDate(shiftDate(date, 1))}>
-            Next
+          <input
+            type="date"
+            value={date}
+            aria-label="Checklist date"
+            disabled={busy}
+            onChange={(event) => {
+              const val = event.target.value;
+              setDate(isValidDate(val) ? val : todayLocal());
+            }}
+          />
+          <button
+            type="button"
+            className="btn compact"
+            aria-label="Next day"
+            disabled={busy}
+            onClick={() => setDate(shiftDate(date, 1))}
+          >
+            <span className="date-btn-label">Next</span>
             <ChevronRight {...compactIcon} />
           </button>
         </div>
-        <div className="stat-grid" aria-label="Today summary">
-          <div className="stat-tile"><strong>{data?.summary.completed ?? 0}</strong><span>Done</span></div>
-          <div className="stat-tile"><strong>{Math.round((data?.summary.rate ?? 0) * 100)}%</strong><span>Today</span></div>
-          <div className="stat-tile"><strong>{data?.summary.streak ?? 0}</strong><span>Day streak</span></div>
+
+        <div className="stat-grid" aria-label="Checklist summary">
+          <div className="stat-tile">
+            <strong>{loading ? "—" : `${data?.summary.completed ?? 0}/${data?.summary.total ?? 0}`}</strong>
+            <span>Done</span>
+          </div>
+          <div className="stat-tile">
+            <strong>{loading ? "—" : `${Math.round((data?.summary.rate ?? 0) * 100)}%`}</strong>
+            <span>{isToday ? "Today" : date.slice(5)}</span>
+          </div>
+          <div className="stat-tile">
+            <strong>{loading ? "—" : data?.summary.streak ?? 0}</strong>
+            <span>Day streak</span>
+          </div>
         </div>
-        <ul className="checklist">
-          {items.map((item, index) => (
-            <li key={item.id} className={item.completed ? "done" : ""}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={Boolean(item.completed)}
-                  onChange={(event) => run(() => api.complete(item.id, date, event.target.checked))}
-                />
-                {editing === item.id ? (
-                  <input
-                    value={editName}
-                    onChange={(event) => setEditName(event.target.value)}
-                    onBlur={() => run(async () => { await api.patchItem(item.id, { name: editName }); setEditing(null); })}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        run(async () => { await api.patchItem(item.id, { name: editName }); setEditing(null); });
-                      }
-                      if (event.key === "Escape") setEditing(null);
-                    }}
-                  />
-                ) : (
-                  <span>{item.name}</span>
-                )}
-              </label>
-              {manage ? (
-                <div className="item-tools">
-                  <button className="btn ghost" onClick={() => { setEditing(item.id); setEditName(item.name); }}>Rename</button>
-                  <button className="btn ghost" disabled={index === 0} onClick={() => move(items, index, -1, run)}>Up</button>
-                  <button className="btn ghost" disabled={index === items.length - 1} onClick={() => move(items, index, 1, run)}>Down</button>
-                  <button className="btn ghost" onClick={() => run(() => api.patchItem(item.id, { archived: true }))}>Archive</button>
+
+        {!loading && items.length === 0 ? (
+          <div className="empty-state">
+            <p>No active habits yet. Add a habit below or restore an archived item in Customize mode.</p>
+          </div>
+        ) : (
+          <ul className="checklist">
+            {items.map((item, index) => (
+              <li key={item.id} className={item.completed ? "done" : ""}>
+                <div className="checklist-item-main">
+                  {editing === item.id ? (
+                    <div className="rename-row">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editName}
+                        aria-label={`Rename ${item.name}`}
+                        onChange={(event) => setEditName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void commitRename(item.id);
+                          }
+                          if (event.key === "Escape") {
+                            setEditing(null);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn primary compact"
+                        disabled={busy || !editName.trim()}
+                        onClick={() => void commitRename(item.id)}
+                      >
+                        <Check {...compactIcon} />
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost compact"
+                        onClick={() => setEditing(null)}
+                      >
+                        <X {...compactIcon} />
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.completed)}
+                        disabled={busy}
+                        onChange={(event) =>
+                          run(() => api.complete(item.id, date, event.target.checked))
+                        }
+                      />
+                      <span className="item-name">{item.name}</span>
+                    </label>
+                  )}
                 </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+
+                {manage && editing !== item.id ? (
+                  <div className="item-tools">
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      disabled={busy}
+                      onClick={() => {
+                        setEditing(item.id);
+                        setEditName(item.name);
+                      }}
+                    >
+                      <Pencil {...compactIcon} />
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      aria-label={`Move ${item.name} up`}
+                      disabled={busy || index === 0}
+                      onClick={() => move(items, index, -1, run)}
+                    >
+                      <ArrowUp {...compactIcon} />
+                      Up
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      aria-label={`Move ${item.name} down`}
+                      disabled={busy || index === items.length - 1}
+                      onClick={() => move(items, index, 1, run)}
+                    >
+                      <ArrowDown {...compactIcon} />
+                      Down
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost compact"
+                      disabled={busy}
+                      onClick={() => run(() => api.patchItem(item.id, { archived: true }))}
+                    >
+                      <Archive {...compactIcon} />
+                      Archive
+                    </button>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+
         {manage ? (
-          <form
-            className="add-row"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!draft.trim()) return;
-              run(async () => {
-                await api.addItem(draft);
-                setDraft("");
-              });
-            }}
-          >
-            <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Add a habit" />
-            <button className="btn primary" type="submit">
-              <Plus {...controlIcon} />
-              Add
-            </button>
-          </form>
+          <>
+            <form
+              className="add-row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!draft.trim() || busy) return;
+                void run(async () => {
+                  await api.addItem(draft.trim());
+                  setDraft("");
+                });
+              }}
+            >
+              <input
+                type="text"
+                value={draft}
+                disabled={busy}
+                aria-label="New habit name"
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Add a habit"
+              />
+              <button className="btn primary" type="submit" disabled={busy || !draft.trim()}>
+                <Plus {...controlIcon} />
+                Add
+              </button>
+            </form>
+
+            {archivedItems.length > 0 ? (
+              <div className="archived-panel">
+                <p className="field-label">Archived habits ({archivedItems.length})</p>
+                {archivedItems.map((item) => (
+                  <div key={item.id} className="archived-item">
+                    <span>{item.name}</span>
+                    <button
+                      type="button"
+                      className="btn compact"
+                      disabled={busy}
+                      onClick={() => run(() => api.patchItem(item.id, { archived: false }))}
+                    >
+                      <RotateCcw {...compactIcon} />
+                      Restore
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </>
         ) : null}
       </section>
 
       <section className="card">
         <h2>Sleep and recovery impact</h2>
-        <p className="muted section-lead">Compared with the morning after days the item was checked versus unchecked.</p>
-        <div className="corr-list">
-          {correlations.map((row) => (
-            <article key={row.itemId} className="corr-card">
-              <h3>{row.name}</h3>
-              <p>Recovery {fmtDelta(row.recoveryDelta)} · HRV {fmtDelta(row.hrvDelta)} · Sleep {fmtDelta(row.sleepMinDelta, " min")}</p>
-              <small>{row.daysOn} nights on · {row.daysOff} nights off</small>
-            </article>
-          ))}
-        </div>
+        <p className="muted section-lead">
+          Next-morning WHOOP recovery, HRV, and sleep compared across logged nights when each habit was checked versus unchecked.
+        </p>
+        {!loading && correlations.every((row) => row.daysOn === 0 && row.daysOff === 0) ? (
+          <div className="empty-state">
+            <p>
+              No matched WHOOP nights yet. Import WHOOP CSV exports on the Biometrics tab and log at least a few days of habits to see correlations.
+            </p>
+          </div>
+        ) : (
+          <div className="corr-list">
+            {correlations.map((row) => (
+              <CorrelationCard key={row.itemId} row={row} />
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );
-}
-
-function fmtDelta(value: number | null, suffix = ""): string {
-  if (value === null || Number.isNaN(value)) return "n/a";
-  const rounded = Math.round(value * 10) / 10;
-  return `${rounded > 0 ? "+" : ""}${rounded}${suffix}`;
 }
 
 function move(
