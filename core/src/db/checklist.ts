@@ -61,12 +61,13 @@ export function addItem(db: HealthDb, name: string): ChecklistItem {
     "SELECT COALESCE(MAX(sort_order), -1) AS n FROM checklist_items WHERE archived = 0",
   );
   const now = nowIso();
-  db.run(
+  const result = db.run(
     "INSERT INTO checklist_items (name, sort_order, archived, created_at, updated_at) VALUES (?, ?, 0, ?, ?)",
     [trimmed, (max?.n ?? -1) + 1, now, now],
   );
   const item = db.get<ChecklistItem>(
-    "SELECT * FROM checklist_items ORDER BY id DESC LIMIT 1",
+    "SELECT * FROM checklist_items WHERE id = ?",
+    [Number(result.lastInsertRowid)],
   );
   if (!item) {
     throw new Error("Failed to create checklist item");
@@ -105,12 +106,15 @@ export function archiveItem(db: HealthDb, id: number, archived = true): Checklis
 }
 
 export function reorderItems(db: HealthDb, ids: number[]): ChecklistItem[] {
-  ids.forEach((id, index) => {
-    db.run("UPDATE checklist_items SET sort_order = ?, updated_at = ? WHERE id = ?", [
-      index,
-      nowIso(),
-      id,
-    ]);
+  const now = nowIso();
+  db.transaction(() => {
+    ids.forEach((id, index) => {
+      db.run("UPDATE checklist_items SET sort_order = ?, updated_at = ? WHERE id = ?", [
+        index,
+        now,
+        id,
+      ]);
+    });
   });
   return listItems(db);
 }
@@ -160,12 +164,32 @@ export function getSummary(db: HealthDb, date: string): ChecklistSummary {
 }
 
 function computeStreak(db: HealthDb, date: string): number {
+  const items = listItems(db);
+  if (items.length === 0) return 0;
+
+  const completedRows = db.all<{ item_id: number; date: string }>(
+    "SELECT item_id, date FROM checklist_completions WHERE completed = 1 AND date <= ?",
+    [date],
+  );
+  const byDate = new Map<string, Set<number>>();
+  for (const row of completedRows) {
+    let set = byDate.get(row.date);
+    if (!set) {
+      set = new Set<number>();
+      byDate.set(row.date, set);
+    }
+    set.add(row.item_id);
+  }
+
   let streak = 0;
   let cursor = date;
   for (let i = 0; i < 3650; i += 1) {
-    const summaryItems = getDayChecklist(db, cursor);
-    if (summaryItems.length === 0) break;
-    const done = summaryItems.every((item) => item.completed);
+    const completedOnDay = byDate.get(cursor);
+    if (!completedOnDay || completedOnDay.size === 0) break;
+
+    const existingOnDay = items.filter((item) => item.created_at.slice(0, 10) <= cursor);
+    const required = existingOnDay.length > 0 ? existingOnDay : items;
+    const done = required.every((item) => completedOnDay.has(item.id));
     if (!done) break;
     streak += 1;
     cursor = shiftDate(cursor, -1);
@@ -199,18 +223,32 @@ export function getCorrelations(db: HealthDb): CorrelationRow[] {
     });
   }
 
+  const allCompletions = db.all<{ item_id: number; date: string; completed: number }>(
+    "SELECT item_id, date, completed FROM checklist_completions",
+  );
+  const loggedDates = new Set<string>();
+  const completionByItem = new Map<number, Map<string, number>>();
+  for (const row of allCompletions) {
+    loggedDates.add(row.date);
+    let map = completionByItem.get(row.item_id);
+    if (!map) {
+      map = new Map<string, number>();
+      completionByItem.set(row.item_id, map);
+    }
+    map.set(row.date, row.completed);
+  }
+
   return items.map((item) => {
-    const completions = db.all<{ date: string; completed: number }>(
-      "SELECT date, completed FROM checklist_completions WHERE item_id = ?",
-      [item.id],
-    );
-    const on = { recovery: [] as number[], hrv: [] as number[], sleep: [] as number[] };
-    const off = { recovery: [] as number[], hrv: [] as number[], sleep: [] as number[] };
+    const itemMap = completionByItem.get(item.id);
+    const on = { nights: 0, recovery: [] as number[], hrv: [] as number[], sleep: [] as number[] };
+    const off = { nights: 0, recovery: [] as number[], hrv: [] as number[], sleep: [] as number[] };
 
     for (const [date, metrics] of metricsByDate) {
       const prior = shiftDate(date, -1);
-      const row = completions.find((entry) => entry.date === prior);
-      const bucket = row?.completed ? on : off;
+      // Skip nights when no checklist entries were logged at all to avoid partial-history bias.
+      if (!loggedDates.has(prior)) continue;
+      const bucket = itemMap?.get(prior) === 1 ? on : off;
+      bucket.nights += 1;
       if (metrics.recovery !== null) bucket.recovery.push(metrics.recovery);
       if (metrics.hrv !== null) bucket.hrv.push(metrics.hrv);
       if (metrics.sleep !== null) bucket.sleep.push(metrics.sleep);
@@ -226,8 +264,8 @@ export function getCorrelations(db: HealthDb): CorrelationRow[] {
     return {
       itemId: item.id,
       name: item.name,
-      daysOn: on.recovery.length || on.hrv.length || on.sleep.length,
-      daysOff: off.recovery.length || off.hrv.length || off.sleep.length,
+      daysOn: on.nights,
+      daysOff: off.nights,
       recoveryOn,
       recoveryOff,
       recoveryDelta: delta(recoveryOn, recoveryOff),
@@ -254,6 +292,15 @@ function delta(a: number | null, b: number | null): number | null {
 export function assertDate(date: string): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error("Date must be YYYY-MM-DD");
+  }
+  const [year, month, day] = date.split("-").map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() !== month - 1 ||
+    utc.getUTCDate() !== day
+  ) {
+    throw new Error("Date must be a valid calendar date");
   }
 }
 
@@ -284,7 +331,7 @@ export function seedDemoCompletions(db: HealthDb): void {
   const ordered = [...dates].sort();
   ordered.forEach((date, dayIndex) => {
     items.forEach((item, itemIndex) => {
-      const completed = ((dayIndex * (itemIndex + 2) + itemIndex * 3) % 4) !== 0;
+      const completed = ((dayIndex * (itemIndex + 3) + itemIndex * 2) % 5) >= 2;
       setCompletion(db, item.id, date, completed);
     });
   });

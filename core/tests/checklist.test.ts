@@ -79,4 +79,49 @@ describe("checklist CRUD and correlations", () => {
     expect(row?.recoveryDelta).toBe(20);
     db.close();
   });
+
+  it("ignores unlogged days in correlations and rejects invalid calendar dates", () => {
+    const { db } = openTestDb();
+    db.run(
+      `INSERT INTO physiological_cycles (
+        cycle_start, cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min, imported_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ["2026-12-01 22:00:00", "2026-12-02 07:00:00", "2026-12-02 06:30:00", 85, 72, 450, "now"],
+    );
+    db.run(
+      `INSERT INTO physiological_cycles (
+        cycle_start, cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min, imported_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ["2026-12-02 22:00:00", "2026-12-03 07:00:00", "2026-12-03 06:30:00", 40, 35, 340, "now"],
+    );
+    // Only 2026-12-01 is logged; 2026-12-02 has zero checklist records and must NOT pollute daysOff.
+    const magnesium = getDayChecklist(db, "2026-12-01")[0];
+    setCompletion(db, magnesium.id, "2026-12-01", true);
+    const rows = getCorrelations(db);
+    const row = rows.find((entry) => entry.itemId === magnesium.id);
+    expect(row?.daysOn).toBe(1);
+    expect(row?.daysOff).toBe(0);
+    expect(row?.recoveryDelta).toBeNull();
+
+    expect(() => getDayChecklist(db, "2026-02-31")).toThrow(/valid calendar date/i);
+    db.close();
+  });
+
+  it("preserves existing streak when adding a new habit today", () => {
+    const { db } = openTestDb();
+    // Backdate existing starter items so they existed on Dec 1..2.
+    db.run("UPDATE checklist_items SET created_at = '2026-12-01T00:00:00.000Z'");
+    const starter = getDayChecklist(db, "2026-12-02");
+    for (const item of starter) {
+      setCompletion(db, item.id, "2026-12-01", true);
+      setCompletion(db, item.id, "2026-12-02", true);
+    }
+    const created = addItem(db, "New stretch");
+    db.run("UPDATE checklist_items SET created_at = '2026-12-02T10:00:00.000Z' WHERE id = ?", [
+      created.id,
+    ]);
+    setCompletion(db, created.id, "2026-12-02", true);
+    expect(getSummary(db, "2026-12-02").streak).toBe(2);
+    db.close();
+  });
 });

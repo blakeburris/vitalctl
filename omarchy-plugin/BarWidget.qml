@@ -39,48 +39,34 @@ BarWidget {
   }
 
   function reloadStatus() {
-    reader.running = false
-    reader.command = ["cat", root.statusPath]
-    reader.running = true
+    statusFile.reload()
   }
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  Process {
-    id: reader
-    running: false
-    stdout: StdioCollector {
-      onStreamFinished: root.applyStatus(this.text)
-    }
-  }
-
   FileView {
+    id: statusFile
     path: root.statusPath
     watchChanges: true
     printErrors: false
-    onFileChanged: root.reloadStatus()
+    onFileChanged: statusFile.reload()
     onLoaded: root.applyStatus(text())
-  }
-
-  Timer {
-    interval: 5000
-    running: true
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.reloadStatus()
   }
 
   BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    labelText: root.powered ? ((root.level > 0 ? "+" : "") + root.level) : "off"
+    labelText: root.statusError ? "err" : (root.powered ? ((root.level > 0 ? "+" : "") + root.level) : "off")
     tooltipText: root.statusError ? root.statusError : ("Pod " + root.side + " " + button.labelText)
-    active: root.powered
+    active: root.powered && !root.statusError
     iconComponent: brandIcon
     onPressed: function(mouseButton) {
-      if (mouseButton === Qt.LeftButton) root.popupOpen = !root.popupOpen
+      if (mouseButton === Qt.LeftButton) {
+        root.popupOpen = !root.popupOpen
+        if (root.popupOpen) root.reloadStatus()
+      }
     }
   }
 
