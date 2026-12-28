@@ -7,6 +7,7 @@ import {
   markApplied,
   profileFor,
   resolveActivePoint,
+  resolveNextPoint,
   type ProfileId,
 } from "./db/schedule.js";
 import { logPodAction } from "./log.js";
@@ -128,6 +129,7 @@ export class CurveScheduler {
           schedulePaused: state.paused,
           profile,
           activePoint: point,
+          nextPoint: resolveNextPoint(points, date),
           dashboardUrl: `http://${host}:${this.config.port}/vitalctl`,
         });
       } catch {

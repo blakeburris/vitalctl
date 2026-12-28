@@ -48,8 +48,15 @@ describe("HTTP API", () => {
 
     const statusPath = path.join(dir, "status.json");
     expect(fs.existsSync(statusPath)).toBe(true);
-    const status = JSON.parse(fs.readFileSync(statusPath, "utf8")) as { level: number };
+    const status = JSON.parse(fs.readFileSync(statusPath, "utf8")) as {
+      level: number;
+      nextPoint?: { time: string };
+      checklist?: { total: number; completed: number; remaining: Array<{ id: number; name: string }> };
+    };
     expect(status.level).toBe(-22);
+    expect(status.nextPoint?.time).toMatch(/^\d{2}:\d{2}$/);
+    expect(status.checklist?.total).toBeGreaterThan(0);
+    expect(status.checklist?.remaining.length).toBeGreaterThan(0);
   });
 
   it("serves checklist and schedule endpoints", async () => {
