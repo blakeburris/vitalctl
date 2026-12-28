@@ -53,8 +53,8 @@ export default function BiometricsView() {
         <div className="card-head">
           <h1>Biometrics and WHOOP history</h1>
         </div>
-        {error ? <p className="error">{error}</p> : null}
-        <p className="muted">Local archive from imported WHOOP CSV exports. Demo mode uses synthetic nights only.</p>
+        {error ? <p className="alert-error" role="alert">{error}</p> : null}
+        <p className="muted section-lead">Local archive from imported WHOOP CSV exports. Demo mode uses synthetic nights only.</p>
       </section>
       <section className="card chart-card">
         <h2>HRV and resting heart rate</h2>

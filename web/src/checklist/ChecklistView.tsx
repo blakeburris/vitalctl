@@ -38,18 +38,18 @@ export default function ChecklistView() {
       <section className="card">
         <div className="card-head">
           <h1>Daily Checklist</h1>
-          <button className="btn" onClick={() => setManage((value) => !value)}>{manage ? "Done" : "Customize"}</button>
+          <button type="button" className="btn compact" onClick={() => setManage((value) => !value)}>{manage ? "Done" : "Customize"}</button>
         </div>
-        {error ? <p className="error">{error}</p> : null}
+        {error ? <p className="alert-error" role="alert">{error}</p> : null}
         <div className="date-row">
-          <button className="btn" onClick={() => setDate(shiftDate(date, -1))}>Previous</button>
-          <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-          <button className="btn" onClick={() => setDate(shiftDate(date, 1))}>Next</button>
+          <button type="button" className="btn compact" onClick={() => setDate(shiftDate(date, -1))}>Previous</button>
+          <input type="date" value={date} aria-label="Checklist date" onChange={(event) => setDate(event.target.value)} />
+          <button type="button" className="btn compact" onClick={() => setDate(shiftDate(date, 1))}>Next</button>
         </div>
-        <div className="summary-row">
-          <div><strong>{data?.summary.completed ?? 0}</strong><span>done</span></div>
-          <div><strong>{Math.round((data?.summary.rate ?? 0) * 100)}%</strong><span>today</span></div>
-          <div><strong>{data?.summary.streak ?? 0}</strong><span>day streak</span></div>
+        <div className="stat-grid" aria-label="Today summary">
+          <div className="stat-tile"><strong>{data?.summary.completed ?? 0}</strong><span>Done</span></div>
+          <div className="stat-tile"><strong>{Math.round((data?.summary.rate ?? 0) * 100)}%</strong><span>Today</span></div>
+          <div className="stat-tile"><strong>{data?.summary.streak ?? 0}</strong><span>Day streak</span></div>
         </div>
         <ul className="checklist">
           {items.map((item, index) => (
@@ -108,7 +108,7 @@ export default function ChecklistView() {
 
       <section className="card">
         <h2>Sleep and recovery impact</h2>
-        <p className="muted">Compared with the morning after days the item was checked versus unchecked.</p>
+        <p className="muted section-lead">Compared with the morning after days the item was checked versus unchecked.</p>
         <div className="corr-list">
           {correlations.map((row) => (
             <article key={row.itemId} className="corr-card">

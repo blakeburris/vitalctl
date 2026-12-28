@@ -58,60 +58,76 @@ export default function MattressView({
           <h1>Mattress Control</h1>
           <span className={status?.powered ? "state on" : "state"}>{status?.powered ? "On" : "Off"}</span>
         </div>
-        {error ? <p className="error">{error}</p> : null}
-        {status?.error ? <p className="error">{status.error}</p> : null}
+        {error ? <p className="alert-error" role="alert">{error}</p> : null}
+        {status?.error ? <p className="alert-error" role="alert">{status.error}</p> : null}
 
-        <div className="segmented" role="tablist" aria-label="Pod side">
-          {SIDES.map((option) => (
-            <button
-              key={option}
-              className={side === option ? "active" : ""}
-              onClick={() => run(async () => { setSide(option); await api.podSide(option); })}
-            >
-              {option}
-            </button>
-          ))}
+        <div className="control-section">
+          <p className="field-label" id="pod-side-label">Pod side</p>
+          <div className="segmented" role="tablist" aria-labelledby="pod-side-label">
+            {SIDES.map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="tab"
+                aria-selected={side === option}
+                className={side === option ? "active" : ""}
+                disabled={busy}
+                onClick={() => run(async () => { setSide(option); await api.podSide(option); })}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="temp-readout">
-          <div className="temp-kicker">Cover level</div>
+        <div className="live-metric" aria-live="polite" aria-atomic="true">
+          <p className="temp-kicker">Cover level</p>
           <div className="temp-level">{tempLabel} · {tempF}</div>
           <p>Eight Sleep level, mapped to approximate cover temperature.</p>
         </div>
 
-        <input
-          className="slider"
-          type="range"
-          min={-100}
-          max={100}
-          value={level}
-          aria-label="Target temperature level"
-          onChange={(event) => {
-            const next = Number(event.target.value);
-            setLevel(next);
-            onPodChange?.(status, next);
-          }}
-          onMouseUp={() => run(() => api.podTemp(level, side))}
-          onTouchEnd={() => run(() => api.podTemp(level, side))}
-        />
-        <div className="slider-scale">
-          <span>Cool −100</span>
-          <span>Neutral 0</span>
-          <span>Warm +100</span>
+        <div className="control-section">
+          <p className="field-label" id="temp-slider-label">Adjust temperature</p>
+          <input
+            className="slider"
+            type="range"
+            min={-100}
+            max={100}
+            value={level}
+            aria-labelledby="temp-slider-label"
+            disabled={busy}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              setLevel(next);
+              onPodChange?.(status, next);
+            }}
+            onMouseUp={() => run(() => api.podTemp(level, side))}
+            onTouchEnd={() => run(() => api.podTemp(level, side))}
+          />
+          <div className="slider-scale">
+            <span>Cool −100</span>
+            <span>Neutral 0</span>
+            <span>Warm +100</span>
+          </div>
+          <div className="step-grid">
+            {[-10, -2, 2, 10].map((delta) => (
+              <button
+                key={delta}
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => run(() => api.podTemp(level + delta, side))}
+              >
+                {delta > 0 ? `+${delta}` : delta}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="step-row">
-          {[-10, -2, 2, 10].map((delta) => (
-            <button key={delta} className="btn" disabled={busy} onClick={() => run(() => api.podTemp(level + delta, side))}>
-              {delta > 0 ? `+${delta}` : delta}
-            </button>
-          ))}
-        </div>
-
-        <div className="action-row">
-          <button className="btn primary" disabled={busy} onClick={() => run(() => api.podOn(side))}>Power On</button>
-          <button className="btn" disabled={busy} onClick={() => run(() => api.podOff(side))}>Power Off</button>
-          <button className="btn warm" disabled={busy} onClick={() => run(() => api.warmup())}>Winter Warm-Up</button>
+        <div className="action-toolbar">
+          <button type="button" className="btn primary" disabled={busy} onClick={() => run(() => api.podOn(side))}>Power On</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => run(() => api.podOff(side))}>Power Off</button>
+          <button type="button" className="btn warm" disabled={busy} onClick={() => run(() => api.warmup())}>Winter Warm-Up</button>
         </div>
       </section>
 
@@ -119,15 +135,19 @@ export default function MattressView({
         <div className="card-head">
           <h2>Overnight curve</h2>
           <button
-            className="btn"
+            type="button"
+            className="btn compact"
             onClick={() => run(() => (schedule?.state.paused ? api.resumeSchedule() : api.pauseSchedule()))}
           >
             {schedule?.state.paused ? "Resume schedule" : "Pause schedule"}
           </button>
         </div>
-        <div className="segmented" role="tablist" aria-label="Schedule profile">
-          <button className={profile === "weekday" ? "active" : ""} onClick={() => setProfile("weekday")}>Weekday</button>
-          <button className={profile === "weekend" ? "active" : ""} onClick={() => setProfile("weekend")}>Weekend</button>
+        <div className="control-section">
+          <p className="field-label" id="schedule-profile-label">Profile</p>
+          <div className="segmented" role="tablist" aria-labelledby="schedule-profile-label">
+            <button type="button" role="tab" aria-selected={profile === "weekday"} className={profile === "weekday" ? "active" : ""} onClick={() => setProfile("weekday")}>Weekday</button>
+            <button type="button" role="tab" aria-selected={profile === "weekend"} className={profile === "weekend" ? "active" : ""} onClick={() => setProfile("weekend")}>Weekend</button>
+          </div>
         </div>
         <CurveChart points={draft} />
         <div className="curve-editor">
@@ -167,13 +187,13 @@ export default function MattressView({
                   setDraft(next);
                 }}
               />
-              <button className="btn ghost remove-stage" onClick={() => setDraft(draft.filter((_, i) => i !== index))}>Remove</button>
+              <button type="button" className="btn ghost compact remove-stage" onClick={() => setDraft(draft.filter((_, i) => i !== index))}>Remove</button>
             </div>
           ))}
         </div>
         <div className="action-row curve-actions">
-          <button className="btn" onClick={() => setDraft([...draft, { time: "22:00", level: 0, label: "Stage" }])}>Add stage</button>
-          <button className="btn primary" disabled={busy} onClick={() => run(() => api.saveProfile(profile, draft))}>Save curve</button>
+          <button type="button" className="btn" onClick={() => setDraft([...draft, { time: "22:00", level: 0, label: "Stage" }])}>Add stage</button>
+          <button type="button" className="btn primary" disabled={busy} onClick={() => run(() => api.saveProfile(profile, draft))}>Save curve</button>
         </div>
       </section>
     </div>
