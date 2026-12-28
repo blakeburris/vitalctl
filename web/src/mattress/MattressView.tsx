@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check,
   Clock,
   Flame,
   Pause,
@@ -26,6 +25,8 @@ import {
 import type { ConnectionState } from "../App";
 import { thermalMode } from "../thermal";
 import { compactIcon, controlIcon } from "../ui/iconProps";
+import { useToast } from "../ui/ToastProvider";
+import PodActivityDrawer from "./PodActivityDrawer";
 
 const SIDES: PodSide[] = ["left", "right", "solo"];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -58,6 +59,7 @@ export default function MattressView({
   connection: ConnectionState;
   onPodChange?: (status: PodStatus | null, liveLevel?: number) => void;
 }) {
+  const { pushToast } = useToast();
   const [status, setStatus] = useState<PodStatus | null>(sharedPod);
   const [schedule, setSchedule] = useState<ScheduleSnapshot | null>(null);
   const [side, setSide] = useState<PodSide>(sharedPod?.side ?? "solo");
@@ -67,29 +69,16 @@ export default function MattressView({
   const [loading, setLoading] = useState(!sharedPod);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmPreset, setConfirmPreset] = useState(false);
   const [pendingProfile, setPendingProfile] = useState<"weekday" | "weekend" | null>(null);
+  const [logVersion, setLogVersion] = useState(0);
 
   const draggingRef = useRef(false);
   const dirtyRef = useRef(false);
-  const feedbackTimer = useRef<number | null>(null);
 
   const savedPoints = schedule?.profiles[profile] ?? [];
   const isDirty = Boolean(schedule) && !pointsEqual(draft, savedPoints);
   dirtyRef.current = isDirty;
-
-  function flashFeedback(message: string) {
-    setFeedback(message);
-    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
-    feedbackTimer.current = window.setTimeout(() => setFeedback(null), 2600);
-  }
-
-  useEffect(() => {
-    return () => {
-      if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
-    };
-  }, []);
 
   // Sync external updates from App's visibility-aware poll without clobbering active drag.
   useEffect(() => {
@@ -151,15 +140,46 @@ export default function MattressView({
     [draft],
   );
 
-  async function run(action: () => Promise<unknown>, successMessage?: string, syncDraft = false) {
+  async function run(
+    action: () => Promise<unknown>,
+    successMessage?: string,
+    syncDraft = false,
+    optimistic?: { powered?: boolean; level?: number; side?: PodSide },
+  ) {
+    const prevStatus = status;
+    const prevLevel = level;
+    const prevSide = side;
+    if (optimistic && status) {
+      const nextStatus: PodStatus = {
+        ...status,
+        powered: optimistic.powered ?? status.powered,
+        level: optimistic.level ?? status.level,
+        targetLevel: optimistic.level ?? status.targetLevel,
+        side: optimistic.side ?? status.side,
+      };
+      setStatus(nextStatus);
+      if (optimistic.level !== undefined) setLevel(optimistic.level);
+      if (optimistic.side !== undefined) setSide(optimistic.side);
+      onPodChange?.(nextStatus);
+    }
+
     setBusy(true);
     setError(null);
     try {
       await action();
       await refresh(syncDraft);
-      if (successMessage) flashFeedback(successMessage);
+      setLogVersion((v) => v + 1);
+      if (successMessage) pushToast(successMessage, "ok");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (optimistic) {
+        setStatus(prevStatus);
+        setLevel(prevLevel);
+        setSide(prevSide);
+        onPodChange?.(prevStatus);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      pushToast(message, "error");
     } finally {
       setBusy(false);
     }
@@ -169,7 +189,12 @@ export default function MattressView({
     draggingRef.current = false;
     const clamped = clampLevel(nextLevel);
     if (status && status.powered && status.level === clamped) return;
-    void run(() => api.podTemp(clamped, side), `Target set to ${formatLevel(clamped)}`);
+    void run(
+      () => api.podTemp(clamped, side),
+      `Target set to ${formatLevel(clamped)}`,
+      false,
+      { powered: true, level: clamped },
+    );
   }
 
   function switchProfile(next: "weekday" | "weekend") {
@@ -198,35 +223,30 @@ export default function MattressView({
     : "Daytime standby (starts tonight)";
 
   return (
-    <div className="grid-2">
-      <section className="card">
-        <div className="card-head">
-          <h1>Mattress control</h1>
-          <div className="badge-group">
-            {feedback ? (
-              <span className="feedback-pill" role="status">
-                <Check {...compactIcon} />
-                {feedback}
+    <div className="stack">
+      <div className="grid-2">
+        <section className="card">
+          <div className="card-head">
+            <h1>Mattress control</h1>
+            <div className="badge-group">
+              <span
+                className={`state ${
+                  status?.powered ? (mode === "cool" ? "cool" : mode === "warm" ? "warm" : "on") : ""
+                }`}
+              >
+                {!status?.powered ? (
+                  <PowerOff {...compactIcon} />
+                ) : mode === "cool" ? (
+                  <Snowflake {...compactIcon} />
+                ) : mode === "warm" ? (
+                  <Flame {...compactIcon} />
+                ) : (
+                  <Power {...compactIcon} />
+                )}
+                {loading ? "Loading…" : status?.powered ? (mode === "cool" ? "Cooling" : mode === "warm" ? "Heating" : "On") : "Off"}
               </span>
-            ) : null}
-            <span
-              className={`state ${
-                status?.powered ? (mode === "cool" ? "cool" : mode === "warm" ? "warm" : "on") : ""
-              }`}
-            >
-              {!status?.powered ? (
-                <PowerOff {...compactIcon} />
-              ) : mode === "cool" ? (
-                <Snowflake {...compactIcon} />
-              ) : mode === "warm" ? (
-                <Flame {...compactIcon} />
-              ) : (
-                <Power {...compactIcon} />
-              )}
-              {loading ? "Loading…" : status?.powered ? (mode === "cool" ? "Cooling" : mode === "warm" ? "Heating" : "On") : "Off"}
-            </span>
+            </div>
           </div>
-        </div>
 
         {combinedError ? (
           <p className="alert-error" role="alert">
@@ -336,6 +356,8 @@ export default function MattressView({
                     run(
                       () => api.podTemp(next, side),
                       `Target set to ${formatLevel(next)}`,
+                      false,
+                      { powered: true, level: next },
                     )
                   }
                 >
@@ -352,7 +374,9 @@ export default function MattressView({
               type="button"
               className="btn"
               disabled={controlsDisabled}
-              onClick={() => run(() => api.podOff(side), "Pod powered off")}
+              onClick={() =>
+                run(() => api.podOff(side), "Pod powered off", false, { powered: false })
+              }
             >
               <PowerOff {...controlIcon} />
               Power off
@@ -362,7 +386,9 @@ export default function MattressView({
               type="button"
               className="btn primary"
               disabled={controlsDisabled}
-              onClick={() => run(() => api.podOn(side), "Pod powered on")}
+              onClick={() =>
+                run(() => api.podOn(side), "Pod powered on", false, { powered: true })
+              }
             >
               <Power {...controlIcon} />
               Power on
@@ -372,7 +398,12 @@ export default function MattressView({
             type="button"
             className="btn warm"
             disabled={controlsDisabled}
-            onClick={() => run(() => api.podTemp(25, side), "Pre-heating to +25")}
+            onClick={() =>
+              run(() => api.podTemp(25, side), "Pre-heating to +25", false, {
+                powered: true,
+                level: 25,
+              })
+            }
           >
             <Flame {...controlIcon} />
             Pre-heat (+25)
@@ -381,7 +412,12 @@ export default function MattressView({
             type="button"
             className="btn cool"
             disabled={controlsDisabled}
-            onClick={() => run(() => api.podTemp(-35, side), "Cooling to -35")}
+            onClick={() =>
+              run(() => api.podTemp(-35, side), "Cooling to -35", false, {
+                powered: true,
+                level: -35,
+              })
+            }
           >
             <Snowflake {...controlIcon} />
             Cool dip (−35)
@@ -589,6 +625,9 @@ export default function MattressView({
           </div>
         ) : null}
       </section>
+      </div>
+
+      <PodActivityDrawer refreshKey={logVersion} />
     </div>
   );
 }

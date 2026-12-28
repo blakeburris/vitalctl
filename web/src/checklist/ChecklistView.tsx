@@ -24,8 +24,10 @@ import {
 } from "../api";
 import CorrelationCard from "../ui/CorrelationCard";
 import { compactIcon, controlIcon } from "../ui/iconProps";
+import { useToast } from "../ui/ToastProvider";
 
 export default function ChecklistView() {
+  const { pushToast } = useToast();
   const [date, setDate] = useState(todayLocal());
   const [data, setData] = useState<ChecklistResponse | null>(null);
   const [correlations, setCorrelations] = useState<CorrelationRow[]>([]);
@@ -61,16 +63,54 @@ export default function ChecklistView() {
     return () => controller.abort();
   }, [date, manage]);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<unknown>, successMessage?: string) {
     setBusy(true);
     setError(null);
     try {
       await action();
       await refresh(date, manage);
+      if (successMessage) pushToast(successMessage, "ok");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      pushToast(message, "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function toggleItem(item: ChecklistItem, completed: boolean) {
+    const prevData = data;
+    if (prevData) {
+      const nextItems = prevData.items.map((entry) =>
+        entry.id === item.id ? { ...entry, completed } : entry,
+      );
+      const nextCompleted = nextItems.filter((entry) => entry.completed).length;
+      const total = nextItems.length;
+      setData({
+        ...prevData,
+        items: nextItems,
+        summary: {
+          ...prevData.summary,
+          completed: nextCompleted,
+          rate: total === 0 ? 0 : nextCompleted / total,
+        },
+      });
+    }
+    setError(null);
+    try {
+      const res = await api.complete(item.id, date, completed);
+      setData((current) =>
+        current
+          ? { ...current, items: res.items, summary: res.summary }
+          : { ...res, catalog: res.items },
+      );
+      void api.correlations().then(setCorrelations).catch(() => undefined);
+    } catch (err) {
+      setData(prevData);
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      pushToast(message, "error");
     }
   }
 
@@ -229,9 +269,7 @@ export default function ChecklistView() {
                         type="checkbox"
                         checked={Boolean(item.completed)}
                         disabled={busy}
-                        onChange={(event) =>
-                          run(() => api.complete(item.id, date, event.target.checked))
-                        }
+                        onChange={(event) => void toggleItem(item, event.target.checked)}
                       />
                       <span className="item-name">{item.name}</span>
                     </label>
@@ -276,7 +314,9 @@ export default function ChecklistView() {
                       type="button"
                       className="btn ghost compact"
                       disabled={busy}
-                      onClick={() => run(() => api.patchItem(item.id, { archived: true }))}
+                      onClick={() =>
+                        run(() => api.patchItem(item.id, { archived: true }), `Archived "${item.name}"`)
+                      }
                     >
                       <Archive {...compactIcon} />
                       Archive
@@ -298,7 +338,7 @@ export default function ChecklistView() {
                 void run(async () => {
                   await api.addItem(draft.trim());
                   setDraft("");
-                });
+                }, `Added "${draft.trim()}"`);
               }}
             >
               <input
@@ -325,7 +365,9 @@ export default function ChecklistView() {
                       type="button"
                       className="btn compact"
                       disabled={busy}
-                      onClick={() => run(() => api.patchItem(item.id, { archived: false }))}
+                      onClick={() =>
+                        run(() => api.patchItem(item.id, { archived: false }), `Restored "${item.name}"`)
+                      }
                     >
                       <RotateCcw {...compactIcon} />
                       Restore

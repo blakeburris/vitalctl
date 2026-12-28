@@ -1,12 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { Activity, BedDouble, ListChecks, RefreshCw, WifiOff } from "lucide-react";
-import { api, type HealthMeta, type PodStatus } from "./api";
+import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Activity, BedDouble, Keyboard, ListChecks, RefreshCw, WifiOff } from "lucide-react";
+import { api, clampLevel, formatLevel, type HealthMeta, type PodStatus } from "./api";
 import BrandMark from "./BrandMark";
 import MattressView from "./mattress/MattressView";
 import { thermalMode, type ThermalMode } from "./thermal";
 import { compactIcon, navIcon } from "./ui/iconProps";
 import ErrorBoundary from "./ui/ErrorBoundary";
+import ShortcutSheet from "./ui/ShortcutSheet";
+import { useToast } from "./ui/ToastProvider";
 
 const ChecklistView = lazy(() => import("./checklist/ChecklistView"));
 const BiometricsView = lazy(() => import("./biometrics/BiometricsView"));
@@ -20,11 +22,25 @@ function adapterLabel(meta: HealthMeta): string {
   return meta.adapter;
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
 export default function App() {
+  const navigate = useNavigate();
+  const { pushToast } = useToast();
   const [meta, setMeta] = useState<HealthMeta | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [podStatus, setPodStatus] = useState<PodStatus | null>(null);
   const [thermal, setThermal] = useState<ThermalMode>("off");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const syncDaemon = useCallback(async (forcePod = false) => {
     try {
@@ -71,6 +87,79 @@ export default function App() {
     setThermal(thermalMode(status.powered, liveLevel ?? status.level));
   }, []);
 
+  // Desktop keyboard shortcuts: [ / ] temp ±2, P power toggle, 1/2/3 view switch, ? help sheet.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isEditableTarget(event.target)) return;
+
+      if (event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen((open) => !open);
+        return;
+      }
+      if (shortcutsOpen) return;
+
+      if (event.key === "1") {
+        event.preventDefault();
+        navigate("/");
+        return;
+      }
+      if (event.key === "2") {
+        event.preventDefault();
+        navigate("/checklist");
+        return;
+      }
+      if (event.key === "3") {
+        event.preventDefault();
+        navigate("/biometrics");
+        return;
+      }
+
+      if (connection !== "online" || !podStatus) return;
+
+      if (event.key === "[" || event.key === "]") {
+        event.preventDefault();
+        const delta = event.key === "[" ? -2 : 2;
+        const prev = podStatus;
+        const nextLevel = clampLevel(prev.level + delta);
+        const optimistic: PodStatus = { ...prev, powered: true, level: nextLevel, targetLevel: nextLevel };
+        handlePodChange(optimistic);
+        api
+          .podTemp(nextLevel, prev.side)
+          .then((updated) => {
+            handlePodChange(updated);
+            pushToast(`Target set to ${formatLevel(updated.level)}`, "ok");
+          })
+          .catch((err: Error) => {
+            handlePodChange(prev);
+            pushToast(err.message, "error");
+          });
+        return;
+      }
+
+      if (event.key === "p" || event.key === "P") {
+        event.preventDefault();
+        const prev = podStatus;
+        const nextOn = !prev.powered;
+        const optimistic: PodStatus = { ...prev, powered: nextOn };
+        handlePodChange(optimistic);
+        const req = nextOn ? api.podOn(prev.side) : api.podOff(prev.side);
+        req
+          .then((updated) => {
+            handlePodChange(updated);
+            pushToast(updated.powered ? "Pod powered on" : "Pod powered off", "ok");
+          })
+          .catch((err: Error) => {
+            handlePodChange(prev);
+            pushToast(err.message, "error");
+          });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [connection, podStatus, shortcutsOpen, navigate, handlePodChange, pushToast]);
+
   const statusText =
     connection === "offline"
       ? "Daemon offline"
@@ -88,7 +177,7 @@ export default function App() {
             <p>Local sleep and health hub</p>
           </div>
         </div>
-        <nav className="nav" aria-label="Primary">
+        <nav className="nav top-nav" aria-label="Primary">
           <NavLink to="/" end>
             <BedDouble {...navIcon} />
             <span>Mattress</span>
@@ -102,9 +191,21 @@ export default function App() {
             <span>Biometrics</span>
           </NavLink>
         </nav>
-        <div className={`meta-pill ${connection}`} role="status" aria-live="polite">
-          <span className="status-dot" aria-hidden="true" />
-          <span>{statusText}</span>
+        <div className="topbar-end">
+          <button
+            type="button"
+            className="btn ghost compact shortcut-trigger"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            onClick={() => setShortcutsOpen(true)}
+          >
+            <Keyboard {...compactIcon} />
+            <kbd>?</kbd>
+          </button>
+          <div className={`meta-pill ${connection}`} role="status" aria-live="polite">
+            <span className="status-dot" aria-hidden="true" />
+            <span>{statusText}</span>
+          </div>
         </div>
       </header>
 
@@ -142,6 +243,23 @@ export default function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
+
+      <nav className="bottom-nav" aria-label="Mobile navigation">
+        <NavLink to="/" end>
+          <BedDouble {...navIcon} />
+          <span>Mattress</span>
+        </NavLink>
+        <NavLink to="/checklist">
+          <ListChecks {...navIcon} />
+          <span>Checklist</span>
+        </NavLink>
+        <NavLink to="/biometrics">
+          <Activity {...navIcon} />
+          <span>Biometrics</span>
+        </NavLink>
+      </nav>
+
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }
