@@ -26,6 +26,7 @@ import {
   api,
   formatDelta,
   formatMinutes,
+  type BiometricSourceInfo,
   type CorrelationRow,
   type PhysiologyStability,
   type SleepSummary,
@@ -92,6 +93,9 @@ export default function BiometricsView() {
   const [days, setDays] = useState<DayRange>(() =>
     typeof window !== "undefined" && window.innerWidth <= 640 ? 30 : 90,
   );
+  const [source, setSource] = useState<string | undefined>(undefined);
+  const [activeSource, setActiveSource] = useState<string>("whoop");
+  const [sources, setSources] = useState<BiometricSourceInfo[]>([]);
   const [trends, setTrends] = useState<TrendPoint[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutPoint[]>([]);
   const [summary, setSummary] = useState<SleepSummary | null>(null);
@@ -102,27 +106,35 @@ export default function BiometricsView() {
   const [showDropzone, setShowDropzone] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async (range: DayRange, signal?: AbortSignal) => {
-    setError(null);
-    const [whoop, corr] = await Promise.all([api.trends(range, signal), api.correlations(signal)]);
-    if (signal?.aborted) return;
-    setTrends(whoop.trends);
-    setWorkouts(whoop.workouts);
-    setSummary(whoop.summary);
-    setPhysiology(whoop.physiology ?? null);
-    setCorrelations(corr);
-    setLoading(false);
-  }, []);
+  const loadData = useCallback(
+    async (range: DayRange, signal?: AbortSignal, targetSource = source) => {
+      setError(null);
+      const [whoop, corr] = await Promise.all([
+        api.trends(range, signal, targetSource),
+        api.correlations(targetSource, signal),
+      ]);
+      if (signal?.aborted) return;
+      setTrends(whoop.trends);
+      setWorkouts(whoop.workouts);
+      setSummary(whoop.summary);
+      setPhysiology(whoop.physiology ?? null);
+      setActiveSource(whoop.source ?? "whoop");
+      setSources(whoop.sources ?? []);
+      setCorrelations(corr);
+      setLoading(false);
+    },
+    [source],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
-    loadData(days, controller.signal).catch((err: Error) => {
+    loadData(days, controller.signal, source).catch((err: Error) => {
       if (err.name === "AbortError") return;
       setLoading(false);
       setError(err.message);
     });
     return () => controller.abort();
-  }, [days, loadData]);
+  }, [days, source, loadData]);
 
   async function handleImportDir() {
     setImporting(true);
@@ -188,13 +200,39 @@ export default function BiometricsView() {
   const latest = physiology?.latest ?? summary?.latest ?? null;
   const deltas = physiology?.deltas;
   const flags = physiology?.flags;
+  const activeSourceMeta = sources.find((s) => s.source === activeSource);
+  const isExperimentalSource = Boolean(activeSourceMeta?.experimental || activeSource === "freesleep");
+  const sourceLabel = (src: string) =>
+    src === "whoop"
+      ? "WHOOP"
+      : src === "apple_health"
+        ? "Apple Health"
+        : src === "freesleep"
+          ? "Free Sleep (Experimental)"
+          : src;
 
   return (
     <div className="stack">
       <section className="card">
         <div className="card-head">
-          <h1>Biometrics and WHOOP history</h1>
+          <h1>Biometrics history</h1>
           <div className="biometrics-controls">
+            {sources.length > 1 ? (
+              <div className="segmented" role="tablist" aria-label="Biometric device source">
+                {sources.map((entry) => (
+                  <button
+                    key={entry.source}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSource === entry.source}
+                    className={activeSource === entry.source ? "active" : ""}
+                    onClick={() => setSource(entry.source)}
+                  >
+                    {sourceLabel(entry.source)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="segmented range-segmented" role="tablist" aria-label="History window">
               {RANGES.map((option) => (
                 <button
@@ -235,8 +273,17 @@ export default function BiometricsView() {
         ) : null}
 
         <p className="muted section-lead">
-          Local SQLite archive with 30-day personal baselines, physiology readiness radar, and synced cross-chart scrubbing.
+          Source: <strong>{sourceLabel(activeSource)}</strong> · 30-day baselines are isolated per device (never blended across wearables).
         </p>
+
+        {isExperimentalSource ? (
+          <div className="schedule-banner paused" role="status" style={{ marginBottom: "var(--space-4)" }}>
+            <span className="heading-with-icon">
+              <AlertTriangle {...compactIcon} />
+              Experimental sensor data — Free Sleep heart rate is validated, but HRV and breathing rate are experimental and excluded from Autopilot.
+            </span>
+          </div>
+        ) : null}
 
         {showDropzone && !isEmpty ? (
           <div style={{ marginBottom: "var(--space-4)" }}>

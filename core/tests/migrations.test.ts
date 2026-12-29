@@ -40,12 +40,15 @@ describe("versioned database migrations", () => {
       "002_scheduled_side",
       "003_away_and_alerts",
       "004_dual_zone_schedules",
+      "005_biometrics_sources",
     ]);
     expect(result.backupPath).toBeTruthy();
     expect(fs.existsSync(result.backupPath!)).toBe(true);
     expect(hasColumn(upgraded, "schedule_state", "scheduled_side")).toBe(true);
     expect(hasColumn(upgraded, "schedule_state", "away_until")).toBe(true);
     expect(hasColumn(upgraded, "schedule_points", "side")).toBe(true);
+    expect(hasColumn(upgraded, "physiological_cycles", "source")).toBe(true);
+    expect(hasColumn(upgraded, "physiological_cycles", "experimental")).toBe(true);
 
     // Backfills scheduled_side from existing active_side and upgrades safely to dual mode
     // with only the previously active side ('left') enabled so the partner's side stays untouched.

@@ -9,6 +9,11 @@ import {
   importWhoopFiles,
 } from "./db/whoop-import.js";
 import {
+  importAppleHealthJson,
+  importFreeSleepNight,
+  type FreeSleepNightInput,
+} from "./db/apple-health-import.js";
+import {
   addItem,
   archiveItem,
   getChecklistHistory,
@@ -26,6 +31,8 @@ import {
   getSleepSummary,
   getTrends,
   getWorkouts,
+  listBiometricSources,
+  resolveBiometricSource,
 } from "./db/whoop-query.js";
 import { attachMcpHttp } from "./mcp.js";
 import { PodService } from "./pod-service.js";
@@ -116,7 +123,10 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
   });
 
   app.use((req, res, next) => {
-    if (req.path === "/api/whoop/upload") {
+    if (
+      req.path === "/api/whoop/upload" ||
+      req.path === "/api/biometrics/import/apple-health"
+    ) {
       next();
       return;
     }
@@ -464,22 +474,68 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     }
   });
 
-  app.get("/api/checklist/correlations", (_req, res, next) => {
+  app.get("/api/checklist/correlations", (req, res, next) => {
     try {
-      res.json(getCorrelations(runtime.db));
+      const source =
+        typeof req.query.source === "string" && req.query.source.trim()
+          ? req.query.source.trim()
+          : undefined;
+      res.json(getCorrelations(runtime.db, source));
     } catch (error) {
       next(error);
     }
   });
 
-  app.get("/api/whoop/trends", (req, res, next) => {
+  app.get("/api/biometrics/sources", (_req, res, next) => {
+    try {
+      const sources = listBiometricSources(runtime.db);
+      res.json({
+        primary: resolveBiometricSource(runtime.db),
+        sources,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post(
+    "/api/biometrics/import/apple-health",
+    express.json({ limit: "20mb" }),
+    (req, res, next) => {
+      try {
+        const result = importAppleHealthJson(runtime.db, req.body);
+        pod.syncStatusFile();
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  app.post("/api/biometrics/import/freesleep", (req, res, next) => {
+    try {
+      const result = importFreeSleepNight(runtime.db, req.body as FreeSleepNightInput);
+      res.json({ ...result, source: "freesleep", experimental: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get(["/api/whoop/trends", "/api/biometrics/trends"], (req, res, next) => {
     try {
       const days = parseDaysParam(req.query.days, 90);
+      const requestedSource =
+        typeof req.query.source === "string" && req.query.source.trim()
+          ? req.query.source.trim()
+          : undefined;
+      const source = resolveBiometricSource(runtime.db, requestedSource);
       res.json({
-        trends: getTrends(runtime.db, days),
-        workouts: getWorkouts(runtime.db, days),
-        summary: getSleepSummary(runtime.db, days === 0 ? 30 : Math.min(days, 30)),
-        physiology: getPhysiologyStability(runtime.db, 30),
+        source,
+        sources: listBiometricSources(runtime.db),
+        trends: getTrends(runtime.db, days, source),
+        workouts: getWorkouts(runtime.db, days, source),
+        summary: getSleepSummary(runtime.db, days === 0 ? 30 : Math.min(days, 30), source),
+        physiology: getPhysiologyStability(runtime.db, 30, source),
       });
     } catch (error) {
       next(error);
@@ -489,7 +545,11 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
   app.get("/api/whoop/sleep", (req, res, next) => {
     try {
       const days = parseDaysParam(req.query.days, 14);
-      res.json(getSleepSummary(runtime.db, days));
+      const source =
+        typeof req.query.source === "string" && req.query.source.trim()
+          ? req.query.source.trim()
+          : undefined;
+      res.json(getSleepSummary(runtime.db, days, source));
     } catch (error) {
       next(error);
     }

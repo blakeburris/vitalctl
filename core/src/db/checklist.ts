@@ -1,4 +1,5 @@
 import { HealthDb } from "./client.js";
+import { resolveBiometricSource } from "./whoop-query.js";
 
 export interface ChecklistItem {
   id: number;
@@ -241,7 +242,10 @@ export function getChecklistHistory(
   return history;
 }
 
-export function getCorrelations(db: HealthDb): CorrelationRow[] {
+export function getCorrelations(db: HealthDb, requestedSource?: string): CorrelationRow[] {
+  const source = resolveBiometricSource(db, requestedSource, {
+    excludeExperimental: !requestedSource,
+  });
   const items = listItems(db);
   const cycles = db.all<{
     cycle_start: string;
@@ -251,7 +255,8 @@ export function getCorrelations(db: HealthDb): CorrelationRow[] {
     hrv_ms: number | null;
     asleep_min: number | null;
   }>(
-    "SELECT cycle_start, cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min FROM physiological_cycles",
+    "SELECT cycle_start, cycle_end, wake_onset, recovery_score, hrv_ms, asleep_min FROM physiological_cycles WHERE source = ?",
+    [source],
   );
 
   const metricsByDate = new Map<

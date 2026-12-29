@@ -1,8 +1,21 @@
 import { HealthDb } from "./client.js";
 import { dateFromStamp } from "./checklist.js";
 
+export interface BiometricSourceInfo {
+  source: string;
+  nights: number;
+  workouts: number;
+  latestDate: string | null;
+  experimental: boolean;
+  experimentalMetrics: string[];
+  supportsRecovery: boolean;
+  supportsStrain: boolean;
+}
+
 export interface TrendPoint {
   date: string;
+  source: string;
+  experimental: boolean;
   recovery: number | null;
   hrv: number | null;
   rhr: number | null;
@@ -22,6 +35,8 @@ export interface TrendPoint {
 }
 
 export interface SleepSummary {
+  source: string;
+  experimental: boolean;
   nights: number;
   avgRecovery: number | null;
   avgHrv: number | null;
@@ -34,6 +49,7 @@ export interface SleepSummary {
 
 export interface WorkoutPoint {
   start: string;
+  source: string;
   activity: string | null;
   durationMin: number | null;
   strain: number | null;
@@ -46,6 +62,9 @@ export interface NapEntry {
 }
 
 export interface PhysiologyStability {
+  source: string;
+  experimental: boolean;
+  experimentalMetrics: string[];
   windowDays: number;
   latest: {
     date: string;
@@ -93,8 +112,100 @@ export interface PhysiologyStability {
   };
 }
 
-export function getTrends(db: HealthDb, days = 90): TrendPoint[] {
+export function experimentalMetricsFor(source: string): string[] {
+  if (source === "freesleep") {
+    return ["hrv", "respiratory_rate"];
+  }
+  return [];
+}
+
+export function listBiometricSources(db: HealthDb): BiometricSourceInfo[] {
+  const cycleRows = db.all<{
+    source: string;
+    nights: number;
+    latest_stamp: string | null;
+    exp_max: number;
+    has_recovery: number;
+    has_strain: number;
+  }>(
+    `SELECT source,
+            COUNT(*) AS nights,
+            MAX(COALESCE(wake_onset, cycle_end, cycle_start)) AS latest_stamp,
+            MAX(experimental) AS exp_max,
+            MAX(CASE WHEN recovery_score IS NOT NULL THEN 1 ELSE 0 END) AS has_recovery,
+            MAX(CASE WHEN day_strain IS NOT NULL THEN 1 ELSE 0 END) AS has_strain
+     FROM physiological_cycles
+     GROUP BY source`,
+  );
+
+  const workoutRows = db.all<{ source: string; count: number }>(
+    `SELECT source, COUNT(*) AS count FROM workouts GROUP BY source`,
+  );
+  const workoutMap = new Map(workoutRows.map((r) => [r.source, r.count]));
+  const allSources = new Set<string>([
+    ...cycleRows.map((r) => r.source),
+    ...workoutRows.map((r) => r.source),
+  ]);
+
+  const map = new Map(cycleRows.map((r) => [r.source, r]));
+  const result: BiometricSourceInfo[] = [];
+
+  for (const source of allSources) {
+    const c = map.get(source);
+    const experimental = Boolean(c?.exp_max) || source === "freesleep";
+    result.push({
+      source,
+      nights: c?.nights ?? 0,
+      workouts: workoutMap.get(source) ?? 0,
+      latestDate: dateFromStamp(c?.latest_stamp ?? null),
+      experimental,
+      experimentalMetrics: experimentalMetricsFor(source),
+      supportsRecovery: Boolean(c?.has_recovery) || source === "whoop",
+      supportsStrain: Boolean(c?.has_strain) || source === "whoop",
+    });
+  }
+
+  return result.sort((a, b) => {
+    if (a.experimental !== b.experimental) return a.experimental ? 1 : -1;
+    if (a.latestDate !== b.latestDate) {
+      return (b.latestDate ?? "").localeCompare(a.latestDate ?? "");
+    }
+    if (a.source === "whoop") return -1;
+    if (b.source === "whoop") return 1;
+    return a.source.localeCompare(b.source);
+  });
+}
+
+/**
+ * Resolves a single biometric device source so HRV/RHR baselines are never blended across devices.
+ */
+export function resolveBiometricSource(
+  db: HealthDb,
+  requestedSource?: string,
+  options: { excludeExperimental?: boolean } = {},
+): string {
+  const clean = requestedSource?.trim().toLowerCase();
+  if (clean && clean !== "auto") {
+    return clean;
+  }
+  const sources = listBiometricSources(db);
+  const eligible = options.excludeExperimental
+    ? sources.filter((s) => !s.experimental && s.nights > 0)
+    : sources.filter((s) => s.nights > 0);
+  if (eligible.length > 0) return eligible[0].source;
+  if (!options.excludeExperimental && sources.length > 0) return sources[0].source;
+  return "whoop";
+}
+
+export function getTrends(
+  db: HealthDb,
+  days = 90,
+  requestedSource?: string,
+): TrendPoint[] {
+  const source = resolveBiometricSource(db, requestedSource);
   const rows = db.all<{
+    source: string;
+    experimental: number;
     cycle_end: string | null;
     wake_onset: string | null;
     recovery_score: number | null;
@@ -114,11 +225,13 @@ export function getTrends(db: HealthDb, days = 90): TrendPoint[] {
     sleep_debt_min: number | null;
     sleep_consistency: number | null;
   }>(
-    `SELECT cycle_end, wake_onset, recovery_score, hrv_ms, resting_hr, day_strain,
+    `SELECT source, experimental, cycle_end, wake_onset, recovery_score, hrv_ms, resting_hr, day_strain,
             asleep_min, light_min, deep_min, rem_min, awake_min, sleep_efficiency,
             skin_temp_c, spo2, respiratory_rate, sleep_need_min, sleep_debt_min, sleep_consistency
      FROM physiological_cycles
+     WHERE source = ?
      ORDER BY COALESCE(wake_onset, cycle_end, cycle_start) ASC`,
+    [source],
   );
 
   const points = rows
@@ -127,6 +240,8 @@ export function getTrends(db: HealthDb, days = 90): TrendPoint[] {
       if (!date) return null;
       return {
         date,
+        source: row.source,
+        experimental: Boolean(row.experimental),
         recovery: row.recovery_score,
         hrv: row.hrv_ms,
         rhr: row.resting_hr,
@@ -151,9 +266,17 @@ export function getTrends(db: HealthDb, days = 90): TrendPoint[] {
   return points.slice(-Math.floor(days));
 }
 
-export function getSleepSummary(db: HealthDb, days = 14): SleepSummary {
-  const trends = getTrends(db, days);
+export function getSleepSummary(
+  db: HealthDb,
+  days = 14,
+  requestedSource?: string,
+): SleepSummary {
+  const source = resolveBiometricSource(db, requestedSource);
+  const trends = getTrends(db, days, source);
+  const experimental = trends.some((p) => p.experimental) || source === "freesleep";
   return {
+    source,
+    experimental,
     nights: trends.length,
     avgRecovery: avg(trends.map((point) => point.recovery)),
     avgHrv: avg(trends.map((point) => point.hrv)),
@@ -165,9 +288,15 @@ export function getSleepSummary(db: HealthDb, days = 14): SleepSummary {
   };
 }
 
-export function getPhysiologyStability(db: HealthDb, days = 30): PhysiologyStability {
+export function getPhysiologyStability(
+  db: HealthDb,
+  days = 30,
+  requestedSource?: string,
+): PhysiologyStability {
+  const source = resolveBiometricSource(db, requestedSource);
   const windowDays = Number.isFinite(days) && days > 0 ? Math.floor(days) : 30;
-  const trends = getTrends(db, windowDays);
+  const trends = getTrends(db, windowDays, source);
+  const experimental = trends.some((p) => p.experimental) || source === "freesleep";
   const latestPoint = trends.at(-1) ?? null;
   const baselineSlice = trends.length >= 2 ? trends.slice(0, -1) : trends;
 
@@ -190,13 +319,14 @@ export function getPhysiologyStability(db: HealthDb, days = 30): PhysiologyStabi
 
   const elevatedRhr = dRhr !== null && dRhr >= Math.max(2.5, (rhrStd ?? 2) * 1.1);
   const elevatedSkinTemp = dSkinTemp !== null && dSkinTemp >= 0.4;
-  const elevatedRespRate = dRespRate !== null && dRespRate >= 0.8;
+  const elevatedRespRate =
+    !experimental && dRespRate !== null && dRespRate >= 0.8;
   const flagCount = Number(elevatedRhr) + Number(elevatedSkinTemp) + Number(elevatedRespRate);
   const status = flagCount >= 2 ? "elevated" : flagCount === 1 ? "watch" : "stable";
 
-  // Gather naps within the archive-anchored window.
   const napRows = db.all<{ sleep_onset: string | null; asleep_min: number | null }>(
-    `SELECT sleep_onset, asleep_min FROM sleeps WHERE nap = 1 ORDER BY sleep_onset ASC`,
+    `SELECT sleep_onset, asleep_min FROM sleeps WHERE nap = 1 AND source = ? ORDER BY sleep_onset ASC`,
+    [source],
   );
   const validNaps = napRows.filter((row) => Boolean(row.sleep_onset));
   let filteredNaps = validNaps;
@@ -215,6 +345,9 @@ export function getPhysiologyStability(db: HealthDb, days = 30): PhysiologyStabi
   );
 
   return {
+    source,
+    experimental,
+    experimentalMetrics: experimentalMetricsFor(source),
     windowDays,
     latest: latestPoint
       ? {
@@ -268,19 +401,29 @@ export function getPhysiologyStability(db: HealthDb, days = 30): PhysiologyStabi
   };
 }
 
-export function getWorkouts(db: HealthDb, days = 90): WorkoutPoint[] {
+export function getWorkouts(
+  db: HealthDb,
+  days = 90,
+  requestedSource?: string,
+): WorkoutPoint[] {
+  const source = resolveBiometricSource(db, requestedSource);
   const rows = db.all<{
+    source: string;
     workout_start: string;
     activity_name: string | null;
     duration_min: number | null;
     activity_strain: number | null;
     avg_hr: number | null;
   }>(
-    `SELECT workout_start, activity_name, duration_min, activity_strain, avg_hr
-     FROM workouts ORDER BY workout_start ASC`,
+    `SELECT source, workout_start, activity_name, duration_min, activity_strain, avg_hr
+     FROM workouts
+     WHERE source = ?
+     ORDER BY workout_start ASC`,
+    [source],
   );
   const points = rows.map((row) => ({
     start: row.workout_start,
+    source: row.source,
     activity: row.activity_name,
     durationMin: row.duration_min,
     strain: row.activity_strain,

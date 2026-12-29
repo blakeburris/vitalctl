@@ -45,7 +45,7 @@ export default function ChecklistView() {
     const safeDate = isValidDate(nextDate) ? nextDate : todayLocal();
     const [day, corr] = await Promise.all([
       api.checklist(safeDate, includeArchived, signal),
-      api.correlations(signal),
+      api.correlations(undefined, signal),
     ]);
     if (signal?.aborted) return;
     setData(day);
