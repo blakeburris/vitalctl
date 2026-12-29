@@ -4,6 +4,29 @@ export interface HealthMeta {
   ok: boolean;
   demo: boolean;
   adapter: string;
+  authRequired?: boolean;
+  authenticated?: boolean;
+}
+
+export interface DoctorCheck {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "error";
+  detail: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  checkedAt: string;
+  checks: DoctorCheck[];
+}
+
+export interface BackupSummary {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  createdAt: string;
+  totalBackups: number;
 }
 
 export interface PodStatus {
@@ -334,6 +357,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: (signal?: AbortSignal) => request<HealthMeta>("/api/health", { signal }),
+  login: (token: string) =>
+    request<{ authenticated: boolean; authRequired: boolean }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+  logout: () => request<{ authenticated: boolean }>("/api/auth/logout", { method: "POST" }),
+  doctor: (signal?: AbortSignal) => request<DoctorReport>("/api/system/doctor", { signal }),
+  backupDb: () => request<BackupSummary>("/api/system/backup", { method: "POST" }),
   podStatus: (force = false, signal?: AbortSignal) =>
     request<PodStatus>(force ? "/api/pod/status?refresh=1" : "/api/pod/status", { signal }),
   podOn: (side: PodSide) =>

@@ -1,0 +1,19 @@
+services:
+  vitalctl:
+    build: .
+    container_name: vitalctl
+    restart: unless-stopped
+    # Bind to loopback by default; expose on a Tailscale IP or behind HTTPS proxy only with VITALCTL_AUTH_TOKEN set.
+    ports:
+      - "${VITALCTL_PUBLISH_HOST:-127.0.0.1}:4789:4789"
+    environment:
+      # Required in Docker so LAN devices cannot control your bed without credentials.
+      VITALCTL_AUTH_TOKEN: "${VITALCTL_AUTH_TOKEN:?Set VITALCTL_AUTH_TOKEN before starting Docker}"
+      VITALCTL_ADAPTER: "${VITALCTL_ADAPTER:-freesleep}"
+      VITALCTL_FREESLEEP_URL: "${VITALCTL_FREESLEEP_URL:-http://pod-ip:3000}"
+      VITALCTL_ALERT_WEBHOOK_URL: "${VITALCTL_ALERT_WEBHOOK_URL:-}"
+    volumes:
+      - vitalctl_data:/data
+
+volumes:
+  vitalctl_data:
