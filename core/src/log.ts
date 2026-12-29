@@ -26,8 +26,19 @@ export function logPodAction(
   );
 }
 
-export function recentPodLogs(db: HealthDb, limit = 50) {
-  return db.all(
+export interface PodLogRow {
+  id: number;
+  at: string;
+  action: string;
+  side: string | null;
+  level: number | null;
+  source: string | null;
+  ok: number;
+  detail: string | null;
+}
+
+export function recentPodLogs(db: HealthDb, limit = 50): PodLogRow[] {
+  return db.all<PodLogRow>(
     "SELECT * FROM pod_action_logs ORDER BY id DESC LIMIT ?",
     [limit],
   );

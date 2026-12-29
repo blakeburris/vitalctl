@@ -14,6 +14,10 @@ describe("MCP tool handlers", () => {
       "get_whoop_trends",
       "get_daily_checklist",
       "set_checklist_item",
+      "get_habit_correlations",
+      "get_recovery_anomalies",
+      "get_schedule_reliability",
+      "preview_autopilot_night",
     ]);
   });
 
@@ -62,7 +66,7 @@ describe("MCP tool handlers", () => {
       id: 1,
       method: "tools/list",
     });
-    expect((listed?.result as { tools: unknown[] }).tools.length).toBe(8);
+    expect((listed?.result as { tools: unknown[] }).tools.length).toBe(12);
 
     const called = await handleMcpRpc(runtime, {
       jsonrpc: "2.0",

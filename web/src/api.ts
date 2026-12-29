@@ -219,6 +219,36 @@ export interface CorrelationRow {
   sleepMinDelta: number | null;
 }
 
+export interface ExperimentView {
+  id: number;
+  name: string;
+  hypothesis: string | null;
+  design: "alternating" | "block";
+  checklistItemId: number | null;
+  metric: "hrv" | "recovery" | "rhr" | "asleep_min";
+  source: string;
+  blockDays: number;
+  targetDays: number;
+  status: "active" | "completed" | "archived";
+  startedAt: string;
+  endedAt: string | null;
+  todayCondition: "treatment" | "control";
+  todayLogged: { date: string; condition: "treatment" | "control"; adhered: boolean } | null;
+  analysis: {
+    source: string;
+    metric: string;
+    treatmentN: number;
+    controlN: number;
+    treatmentMean: number | null;
+    controlMean: number | null;
+    delta: number | null;
+    ci95HalfWidth: number | null;
+    adherenceRate: number | null;
+    verdict: "positive" | "negative" | "inconclusive";
+    verdictReason: string;
+  };
+}
+
 export interface TrendPoint {
   date: string;
   recovery: number | null;
@@ -481,6 +511,30 @@ export const api = {
         : "/api/checklist/correlations",
       { signal },
     ),
+  experiments: (includeArchived = false, signal?: AbortSignal) =>
+    request<ExperimentView[]>(
+      `/api/experiments${includeArchived ? "?archived=1" : ""}`,
+      { signal },
+    ),
+  createExperiment: (payload: {
+    name: string;
+    hypothesis?: string;
+    design?: "alternating" | "block";
+    metric?: "hrv" | "recovery" | "rhr" | "asleep_min";
+    blockDays?: number;
+    targetDays?: number;
+  }) =>
+    request<ExperimentView>("/api/experiments", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  logExperimentDay: (id: number, adhered: boolean, date?: string) =>
+    request<ExperimentView>(`/api/experiments/${id}/day`, {
+      method: "POST",
+      body: JSON.stringify({ adhered, ...(date ? { date } : {}) }),
+    }),
+  deleteExperiment: (id: number) =>
+    request<{ deleted: boolean }>(`/api/experiments/${id}`, { method: "DELETE" }),
   biometricSources: (signal?: AbortSignal) =>
     request<{ primary: string; sources: BiometricSourceInfo[] }>("/api/biometrics/sources", {
       signal,

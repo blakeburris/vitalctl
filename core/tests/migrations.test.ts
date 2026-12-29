@@ -42,6 +42,7 @@ describe("versioned database migrations", () => {
       "004_dual_zone_schedules",
       "005_biometrics_sources",
       "006_autopilot",
+      "007_experiments",
     ]);
     expect(result.backupPath).toBeTruthy();
     expect(fs.existsSync(result.backupPath!)).toBe(true);

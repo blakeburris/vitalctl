@@ -26,6 +26,7 @@ import {
 import CorrelationCard from "../ui/CorrelationCard";
 import { compactIcon, controlIcon } from "../ui/iconProps";
 import { useToast } from "../ui/ToastProvider";
+import ExperimentsPanel from "./ExperimentsPanel";
 
 export default function ChecklistView() {
   const { pushToast } = useToast();
@@ -450,6 +451,8 @@ export default function ChecklistView() {
           </>
         ) : null}
       </section>
+
+      <ExperimentsPanel />
 
       <section className="card">
         <h2>Sleep and recovery impact</h2>
