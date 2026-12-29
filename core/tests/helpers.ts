@@ -35,6 +35,7 @@ export function testConfig(dir: string, overrides: Partial<VitalctlConfig> = {})
     eightctlBin: "eightctl",
     mcpHttp: true,
     corsOrigins: [],
+    authToken: null,
     alertDesktop: false,
     alertWebhookUrl: null,
     repoRoot: dir,

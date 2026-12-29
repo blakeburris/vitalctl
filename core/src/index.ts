@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadConfig } from "./config.js";
+import { isLoopbackHost, loadConfig } from "./config.js";
 import { createRuntime } from "./runtime.js";
 import { startServer } from "./server.js";
 
@@ -13,6 +13,11 @@ async function main(): Promise<void> {
   console.log(`adapter=${config.adapter} demo=${config.demo} db=${config.dbPath}`);
   console.log(`whoop=${config.whoopDir}`);
   console.log(`status=${config.statusFile}`);
+  if (!isLoopbackHost(config.host) && !config.authToken) {
+    console.warn(
+      `[SECURITY WARNING] vitalctl is bound to ${config.host} without VITALCTL_AUTH_TOKEN. Set VITALCTL_AUTH_TOKEN whenever exposing beyond 127.0.0.1.`,
+    );
+  }
 
   const shutdown = async () => {
     await started.close();

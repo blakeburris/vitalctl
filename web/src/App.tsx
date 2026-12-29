@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { Activity, BedDouble, Keyboard, ListChecks, RefreshCw, WifiOff } from "lucide-react";
+import { Activity, BedDouble, Keyboard, ListChecks, Lock, RefreshCw, ShieldCheck, WifiOff } from "lucide-react";
 import { api, clampLevel, formatLevel, type HealthMeta, type PodStatus } from "./api";
 import BrandMark from "./BrandMark";
 import MattressView from "./mattress/MattressView";
@@ -8,6 +8,7 @@ import { thermalMode, type ThermalMode } from "./thermal";
 import { compactIcon, navIcon } from "./ui/iconProps";
 import ErrorBoundary from "./ui/ErrorBoundary";
 import ShortcutSheet from "./ui/ShortcutSheet";
+import SystemModal from "./ui/SystemModal";
 import { useToast } from "./ui/ToastProvider";
 
 const ChecklistView = lazy(() => import("./checklist/ChecklistView"));
@@ -41,14 +42,23 @@ export default function App() {
   const [podStatus, setPodStatus] = useState<PodStatus | null>(null);
   const [thermal, setThermal] = useState<ThermalMode>("off");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [systemOpen, setSystemOpen] = useState(false);
+  const [authLocked, setAuthLocked] = useState(false);
+  const [tokenInput, setTokenInput] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
 
   const syncDaemon = useCallback(async (forcePod = false) => {
     try {
-      const [health, status] = await Promise.all([
-        api.health(),
-        api.podStatus(forcePod),
-      ]);
+      const health = await api.health();
       setMeta(health);
+      if (health.authRequired && !health.authenticated) {
+        setAuthLocked(true);
+        setConnection("online");
+        setThermal("off");
+        return;
+      }
+      setAuthLocked(false);
+      const status = await api.podStatus(forcePod);
       setPodStatus(status);
       setConnection("online");
       setThermal(thermalMode(status.powered, status.level));
@@ -196,6 +206,15 @@ export default function App() {
         <div className="topbar-end">
           <button
             type="button"
+            className="btn ghost compact"
+            aria-label="System doctor, backups, and data export"
+            title="System & Data"
+            onClick={() => setSystemOpen(true)}
+          >
+            <ShieldCheck {...compactIcon} />
+          </button>
+          <button
+            type="button"
             className="btn ghost compact shortcut-trigger"
             aria-label="Keyboard shortcuts"
             title="Keyboard shortcuts (?)"
@@ -225,25 +244,69 @@ export default function App() {
       ) : null}
 
       <main className="page">
-        <ErrorBoundary>
-          <Suspense fallback={<div className="card loading-card">Loading view…</div>}>
-            <Routes>
-              <Route
-                path="/"
-                element={
-                  <MattressView
-                    sharedPod={podStatus}
-                    connection={connection}
-                    onPodChange={handlePodChange}
-                  />
+        {authLocked ? (
+          <section className="card" style={{ maxWidth: 420, margin: "48px auto" }}>
+            <div className="card-head">
+              <div className="heading-with-icon">
+                <Lock {...compactIcon} />
+                <h1>Unlock vitalctl</h1>
+              </div>
+            </div>
+            <p className="muted" style={{ marginBottom: "var(--space-4)" }}>
+              This daemon requires <code>VITALCTL_AUTH_TOKEN</code> for API and Pod control.
+            </p>
+            <form
+              className="stack"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!tokenInput.trim()) return;
+                setUnlocking(true);
+                try {
+                  await api.login(tokenInput.trim());
+                  setTokenInput("");
+                  setAuthLocked(false);
+                  await syncDaemon(false);
+                  pushToast("Authenticated", "ok");
+                } catch (err) {
+                  pushToast(err instanceof Error ? err.message : "Invalid token", "error");
+                } finally {
+                  setUnlocking(false);
                 }
+              }}
+            >
+              <input
+                type="password"
+                placeholder="Enter VITALCTL_AUTH_TOKEN"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                autoFocus
               />
-              <Route path="/checklist" element={<ChecklistView />} />
-              <Route path="/biometrics" element={<BiometricsView />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
-        </ErrorBoundary>
+              <button type="submit" className="btn primary" disabled={unlocking || !tokenInput.trim()}>
+                {unlocking ? "Unlocking…" : "Unlock"}
+              </button>
+            </form>
+          </section>
+        ) : (
+          <ErrorBoundary>
+            <Suspense fallback={<div className="card loading-card">Loading view…</div>}>
+              <Routes>
+                <Route
+                  path="/"
+                  element={
+                    <MattressView
+                      sharedPod={podStatus}
+                      connection={connection}
+                      onPodChange={handlePodChange}
+                    />
+                  }
+                />
+                <Route path="/checklist" element={<ChecklistView />} />
+                <Route path="/biometrics" element={<BiometricsView />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
+        )}
       </main>
 
       <nav className="bottom-nav" aria-label="Mobile navigation">
@@ -262,6 +325,7 @@ export default function App() {
       </nav>
 
       <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <SystemModal open={systemOpen} onClose={() => setSystemOpen(false)} />
     </div>
   );
 }

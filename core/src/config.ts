@@ -19,9 +19,15 @@ export interface VitalctlConfig {
   eightctlBin: string;
   mcpHttp: boolean;
   corsOrigins: string[];
+  authToken: string | null;
   alertDesktop: boolean;
   alertWebhookUrl: string | null;
   repoRoot: string;
+}
+
+export function isLoopbackHost(host: string): boolean {
+  const clean = host.trim().toLowerCase();
+  return clean === "127.0.0.1" || clean === "localhost" || clean === "::1" || clean === "[::1]";
 }
 
 function expandHome(input: string): string {
@@ -104,6 +110,7 @@ export function loadConfig(overrides: Partial<VitalctlConfig> = {}): VitalctlCon
     eightctlBin: process.env.VITALCTL_EIGHTCTL_BIN || "eightctl",
     mcpHttp: process.env.VITALCTL_MCP_HTTP !== "0",
     corsOrigins,
+    authToken: process.env.VITALCTL_AUTH_TOKEN?.trim() || null,
     alertDesktop: envFlag("VITALCTL_ALERT_DESKTOP"),
     alertWebhookUrl: process.env.VITALCTL_ALERT_WEBHOOK_URL?.trim() || null,
     repoRoot,

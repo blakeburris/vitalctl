@@ -13,6 +13,7 @@
     "test": "npm run test -w core",
     "demo": "node scripts/demo.mjs",
     "start": "npm run start -w core",
+    "doctor": "node core/dist/doctor-cli.js",
     "generate:demo": "node scripts/generate-demo-csv.mjs",
     "icons": "node scripts/generate-icons.mjs"
   },

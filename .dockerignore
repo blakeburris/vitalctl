@@ -1,0 +1,9 @@
+node_modules
+.git
+.demo
+*.db
+*.db-wal
+*.db-shm
+*.bak-*
+dist
+docs/social-card.png

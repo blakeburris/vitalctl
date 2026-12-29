@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -45,6 +46,12 @@ import { assertSide } from "./adapters/types.js";
 import { PodService } from "./pod-service.js";
 import type { Runtime } from "./runtime.js";
 import { resolveDefaultScheduleSide, type ProfileId } from "./db/schedule.js";
+import {
+  createDatabaseBackup,
+  exportAllData,
+  listDatabaseBackups,
+  runDoctor,
+} from "./system.js";
 
 export class HttpError extends Error {
   constructor(
@@ -101,6 +108,48 @@ function parseDaysParam(raw: unknown, fallback: number): number {
   return value;
 }
 
+function timingSafeMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function extractCookieToken(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const [rawKey, ...rest] = part.split("=");
+    if (rawKey?.trim() === "vitalctl_token") {
+      try {
+        return decodeURIComponent(rest.join("=").trim());
+      } catch {
+        return rest.join("=").trim();
+      }
+    }
+  }
+  return null;
+}
+
+function extractRequestToken(req: Request): string | null {
+  const auth = req.headers.authorization;
+  if (typeof auth === "string" && auth.startsWith("Bearer ")) {
+    const token = auth.slice(7).trim();
+    if (token) return token;
+  }
+  const headerToken = req.headers["x-vitalctl-token"];
+  if (typeof headerToken === "string" && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  return extractCookieToken(req.headers.cookie);
+}
+
+function isRequestAuthenticated(req: Request, expectedToken: string | null): boolean {
+  if (!expectedToken) return true;
+  const provided = extractRequestToken(req);
+  if (!provided) return false;
+  return timingSafeMatch(provided, expectedToken);
+}
+
 export function createApp(runtime: Runtime): { app: express.Express; pod: PodService } {
   const app = express();
   const pod = runtime.pod;
@@ -140,12 +189,104 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     express.json({ limit: "1mb" })(req, res, next);
   });
 
-  app.get("/api/health", (_req, res) => {
+  app.get("/api/health", (req, res) => {
+    const authRequired = Boolean(runtime.config.authToken);
     res.json({
       ok: true,
       demo: runtime.config.demo,
       adapter: runtime.adapter.name,
+      authRequired,
+      authenticated: isRequestAuthenticated(req, runtime.config.authToken),
     });
+  });
+
+  app.post("/api/auth/login", (req, res) => {
+    const expected = runtime.config.authToken;
+    if (!expected) {
+      res.json({ authenticated: true, authRequired: false });
+      return;
+    }
+    const provided = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+    if (!provided || !timingSafeMatch(provided, expected)) {
+      res.status(401).json({ error: "Invalid token" });
+      return;
+    }
+    res.setHeader(
+      "Set-Cookie",
+      `vitalctl_token=${encodeURIComponent(provided)}; HttpOnly; SameSite=Strict; Path=/`,
+    );
+    res.json({ authenticated: true, authRequired: true });
+  });
+
+  app.post("/api/auth/logout", (_req, res) => {
+    res.setHeader(
+      "Set-Cookie",
+      "vitalctl_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+    );
+    res.json({ authenticated: false });
+  });
+
+  // Require auth token on all /api/* and /mcp* routes when VITALCTL_AUTH_TOKEN is configured,
+  // including requests with no Origin header (LAN clients, curl, etc.).
+  app.use((req, res, next) => {
+    if (!runtime.config.authToken) {
+      next();
+      return;
+    }
+    const isProtected =
+      req.path.startsWith("/api/") || req.path === "/mcp" || req.path.startsWith("/mcp/");
+    if (!isProtected) {
+      next();
+      return;
+    }
+    if (
+      req.path === "/api/health" ||
+      req.path === "/api/auth/login" ||
+      req.path === "/api/auth/logout"
+    ) {
+      next();
+      return;
+    }
+    if (!isRequestAuthenticated(req, runtime.config.authToken)) {
+      res.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    next();
+  });
+
+  app.get("/api/system/doctor", async (_req, res, next) => {
+    try {
+      res.json(await runDoctor(runtime));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/system/backups", (_req, res, next) => {
+    try {
+      res.json(listDatabaseBackups(runtime.db));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/system/backup", (_req, res, next) => {
+    try {
+      res.json(createDatabaseBackup(runtime.db));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/system/export", (_req, res, next) => {
+    try {
+      const bundle = exportAllData(runtime.db);
+      const stamp = new Date().toISOString().slice(0, 10);
+      res.setHeader("Content-Disposition", `attachment; filename="vitalctl-export-${stamp}.json"`);
+      res.json(bundle);
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.get("/api/pod/status", async (req, res, next) => {
