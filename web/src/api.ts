@@ -61,6 +61,68 @@ export interface PodAlert {
   resolvedAt: string | null;
 }
 
+export interface AutopilotRule {
+  id: string;
+  kind: "hrv_dip" | "elevated_rhr" | "high_strain" | "checklist_item";
+  enabled: boolean;
+  itemId?: number;
+  threshold?: number;
+  delta: number;
+  note?: string;
+}
+
+export interface AutopilotConfig {
+  side: PodSide;
+  enabled: boolean;
+  maxNightlyDelta: number;
+  staleHours: number;
+  biometricSource: string;
+  useBiometrics: boolean;
+  useChecklist: boolean;
+  usePresenceAutoOff: boolean;
+  presenceAbsentMin: number;
+  rules: AutopilotRule[];
+  updatedAt: string;
+}
+
+export interface AutopilotPreview {
+  side: PodSide;
+  profile: "weekday" | "weekend";
+  enabled: boolean;
+  maxNightlyDelta: number;
+  staleHours: number;
+  biometricSource: string;
+  biometricsFresh: boolean;
+  biometricsAgeHours: number | null;
+  latestBiometricDate: string | null;
+  rawDelta: number;
+  cappedDelta: number;
+  capped: boolean;
+  triggeredRules: Array<{ ruleId: string; kind: string; delta: number; reason: string }>;
+  skippedRules: Array<{ ruleId: string; kind: string; reason: string }>;
+  stages: Array<{
+    time: string;
+    label: string | null;
+    baseLevel: number;
+    adjustedLevel: number;
+    delta: number;
+  }>;
+}
+
+export interface AutopilotLogEntry {
+  id: number;
+  at: string;
+  side: PodSide;
+  profile: string;
+  pointTime: string;
+  baseLevel: number;
+  adjustedLevel: number;
+  delta: number;
+  applied: boolean;
+  reasons: string[];
+  skippedReasons: string[];
+}
+
 export interface ScheduleSnapshot {
   state: ScheduleState;
   mode?: ScheduleMode;
@@ -336,6 +398,26 @@ export const api = {
     request<PodAlert[]>(`/api/alerts?active=${activeOnly ? "1" : "0"}`, { signal }),
   ackAlert: (id: number) => request<PodAlert>(`/api/alerts/${id}/ack`, { method: "POST" }),
   ackAllAlerts: () => request<{ acknowledged: number }>("/api/alerts/ack-all", { method: "POST" }),
+  autopilotConfig: (side?: PodSide, signal?: AbortSignal) =>
+    request<AutopilotConfig>(
+      side ? `/api/autopilot/config?side=${side}` : "/api/autopilot/config",
+      { signal },
+    ),
+  saveAutopilotConfig: (
+    side: PodSide,
+    patch: Partial<Omit<AutopilotConfig, "side" | "updatedAt">>,
+  ) =>
+    request<AutopilotConfig>("/api/autopilot/config", {
+      method: "PUT",
+      body: JSON.stringify({ side, ...patch }),
+    }),
+  autopilotPreview: (side?: PodSide, signal?: AbortSignal) =>
+    request<AutopilotPreview>(
+      side ? `/api/autopilot/preview?side=${side}` : "/api/autopilot/preview",
+      { signal },
+    ),
+  autopilotLogs: (limit = 15, signal?: AbortSignal) =>
+    request<AutopilotLogEntry[]>(`/api/autopilot/logs?limit=${limit}`, { signal }),
   checklist: (date: string, includeArchived = false, signal?: AbortSignal) =>
     request<ChecklistResponse>(
       `/api/checklist?date=${encodeURIComponent(date)}${includeArchived ? "&archived=1" : ""}`,

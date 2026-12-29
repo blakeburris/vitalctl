@@ -191,6 +191,34 @@ CREATE TABLE IF NOT EXISTS pod_alerts (
   resolved_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS autopilot_config (
+  side TEXT PRIMARY KEY CHECK (side IN ('left', 'right', 'solo')),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  max_nightly_delta INTEGER NOT NULL DEFAULT 10,
+  stale_hours INTEGER NOT NULL DEFAULT 36,
+  biometric_source TEXT NOT NULL DEFAULT 'auto',
+  use_biometrics INTEGER NOT NULL DEFAULT 1,
+  use_checklist INTEGER NOT NULL DEFAULT 1,
+  use_presence_auto_off INTEGER NOT NULL DEFAULT 0,
+  presence_absent_min INTEGER NOT NULL DEFAULT 15,
+  rules_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS autopilot_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  side TEXT NOT NULL,
+  profile TEXT NOT NULL,
+  point_time TEXT NOT NULL,
+  base_level INTEGER NOT NULL,
+  adjusted_level INTEGER NOT NULL,
+  delta INTEGER NOT NULL,
+  applied INTEGER NOT NULL DEFAULT 1,
+  reasons_json TEXT NOT NULL,
+  skipped_reasons_json TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_sleeps_cycle ON sleeps(cycle_start);
 CREATE INDEX IF NOT EXISTS idx_workouts_start ON workouts(workout_start);
 CREATE INDEX IF NOT EXISTS idx_journal_cycle ON journal_entries(cycle_start);
@@ -198,3 +226,4 @@ CREATE INDEX IF NOT EXISTS idx_completions_date ON checklist_completions(date);
 CREATE INDEX IF NOT EXISTS idx_pod_logs_at ON pod_action_logs(at);
 CREATE INDEX IF NOT EXISTS idx_pod_alerts_active ON pod_alerts(acknowledged_at, resolved_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_schedule_points_side_profile ON schedule_points(side, profile_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_autopilot_logs_at ON autopilot_logs(at);

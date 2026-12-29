@@ -32,6 +32,7 @@ import { compactIcon, controlIcon } from "../ui/iconProps";
 import { useToast } from "../ui/ToastProvider";
 import { CURVE_PRESETS, type CurvePreset } from "./curvePresets";
 import BedtimeChecklistBridge from "./BedtimeChecklistBridge";
+import AutopilotCard from "./AutopilotCard";
 import OvernightCurveChart, { formatClock } from "./OvernightCurveChart";
 import PodActivityDrawer from "./PodActivityDrawer";
 import ThermalRail from "./ThermalRail";
@@ -984,6 +985,7 @@ export default function MattressView({
         </section>
       </div>
 
+      <AutopilotCard side={effectiveZone} />
       <PodActivityDrawer refreshKey={logVersion} />
     </div>
   );

@@ -1,5 +1,10 @@
 import type { PodSide, VitalctlConfig } from "./config.js";
-import type { PodAdapter } from "./adapters/types.js";
+import { boundLevel, type PodAdapter } from "./adapters/types.js";
+import {
+  evaluateAutopilot,
+  getAutopilotConfig,
+  logAutopilotDecision,
+} from "./autopilot.js";
 import { HealthDb } from "./db/client.js";
 import {
   activeScheduledSides,
@@ -141,10 +146,16 @@ export class CurveScheduler {
       return { skipped: true, reason: "no-points", side, profile };
     }
 
+    const autopilotConfig = getAutopilotConfig(this.db, side);
+    const preview = autopilotConfig.enabled ? evaluateAutopilot(this.db, side, date) : null;
+    const effectiveDelta = preview ? preview.cappedDelta : 0;
+    const effectiveLevel = boundLevel(point.level + effectiveDelta);
+    const effectivePoint = { ...point, level: effectiveLevel };
+
     const already =
       zone.lastAppliedProfile === profile &&
       zone.lastAppliedPoint === point.time &&
-      zone.lastAppliedLevel === point.level &&
+      zone.lastAppliedLevel === effectiveLevel &&
       recentlyApplied(zone.lastAppliedAt, date);
 
     if (already) {
@@ -153,32 +164,60 @@ export class CurveScheduler {
         reason: "already-applied",
         side,
         profile,
-        point,
+        point: effectivePoint,
       };
     }
 
     try {
       await this.pod.applyScheduledStage({
         profile,
-        point,
+        point: effectivePoint,
         side,
         date,
       });
+      if (preview) {
+        logAutopilotDecision(this.db, {
+          at: date,
+          side,
+          profile,
+          pointTime: point.time,
+          baseLevel: point.level,
+          adjustedLevel: effectiveLevel,
+          delta: effectiveLevel - point.level,
+          applied: true,
+          reasons: preview.triggeredRules.map((r) => r.reason),
+          skippedReasons: preview.skippedRules.map((r) => r.reason),
+        });
+      }
       return {
         skipped: false,
         side,
         profile,
-        point,
+        point: effectivePoint,
         applied: true,
         verified: true,
       };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      if (preview) {
+        logAutopilotDecision(this.db, {
+          at: date,
+          side,
+          profile,
+          pointTime: point.time,
+          baseLevel: point.level,
+          adjustedLevel: effectiveLevel,
+          delta: effectiveLevel - point.level,
+          applied: false,
+          reasons: preview.triggeredRules.map((r) => r.reason),
+          skippedReasons: [...preview.skippedRules.map((r) => r.reason), `Stage error: ${detail}`],
+        });
+      }
       return {
         skipped: false,
         side,
         profile,
-        point,
+        point: effectivePoint,
         applied: false,
         verified: false,
         reason: detail,
