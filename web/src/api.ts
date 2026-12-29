@@ -221,7 +221,20 @@ export interface WorkoutPoint {
   avgHr?: number | null;
 }
 
+export interface BiometricSourceInfo {
+  source: string;
+  nights: number;
+  workouts: number;
+  latestDate: string | null;
+  experimental: boolean;
+  experimentalMetrics: string[];
+  supportsRecovery: boolean;
+  supportsStrain: boolean;
+}
+
 export interface TrendsResponse {
+  source?: string;
+  sources?: BiometricSourceInfo[];
   trends: TrendPoint[];
   workouts: WorkoutPoint[];
   summary: SleepSummary;
@@ -348,11 +361,32 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ id, date, completed }),
     }),
-  correlations: (signal?: AbortSignal) =>
-    request<CorrelationRow[]>("/api/checklist/correlations", { signal }),
-  trends: (days = 90, signal?: AbortSignal) =>
-    request<TrendsResponse>(`/api/whoop/trends?days=${days}`, { signal }),
+  correlations: (source?: string, signal?: AbortSignal) =>
+    request<CorrelationRow[]>(
+      source
+        ? `/api/checklist/correlations?source=${encodeURIComponent(source)}`
+        : "/api/checklist/correlations",
+      { signal },
+    ),
+  biometricSources: (signal?: AbortSignal) =>
+    request<{ primary: string; sources: BiometricSourceInfo[] }>("/api/biometrics/sources", {
+      signal,
+    }),
+  trends: (days = 90, signal?: AbortSignal, source?: string) =>
+    request<TrendsResponse>(
+      `/api/whoop/trends?days=${days}${source ? `&source=${encodeURIComponent(source)}` : ""}`,
+      { signal },
+    ),
   importWhoop: () => request<ImportResult>("/api/whoop/import", { method: "POST" }),
+  importAppleHealth: (payload: unknown) =>
+    request<{
+      source: "apple_health";
+      upserted: { physiological_cycles: number; sleeps: number; workouts: number };
+      metricsSeen: string[];
+    }>("/api/biometrics/import/apple-health", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   uploadWhoop: (payload: {
     files?: Array<{ name: string; content: string }>;
     zipBase64?: string;

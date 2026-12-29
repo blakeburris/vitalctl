@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS physiological_cycles (
   sleep_debt_min REAL,
   sleep_efficiency REAL,
   sleep_consistency REAL,
+  source TEXT NOT NULL DEFAULT 'whoop',
+  experimental INTEGER NOT NULL DEFAULT 0,
   imported_at TEXT NOT NULL
 );
 
@@ -56,6 +58,8 @@ CREATE TABLE IF NOT EXISTS sleeps (
   sleep_efficiency REAL,
   sleep_consistency REAL,
   nap INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'whoop',
+  experimental INTEGER NOT NULL DEFAULT 0,
   imported_at TEXT NOT NULL
 );
 
@@ -78,6 +82,8 @@ CREATE TABLE IF NOT EXISTS workouts (
   hr_zone_4 REAL,
   hr_zone_5 REAL,
   gps_enabled INTEGER,
+  source TEXT NOT NULL DEFAULT 'whoop',
+  experimental INTEGER NOT NULL DEFAULT 0,
   imported_at TEXT NOT NULL
 );
 
@@ -89,6 +95,7 @@ CREATE TABLE IF NOT EXISTS journal_entries (
   question_text TEXT NOT NULL,
   answered_yes INTEGER,
   notes TEXT,
+  source TEXT NOT NULL DEFAULT 'whoop',
   imported_at TEXT NOT NULL
 );
 

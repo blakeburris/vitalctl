@@ -17,7 +17,7 @@ function bufferToBase64(buffer: ArrayBuffer): string {
 export default function WhoopDropzone({
   onImported,
 }: {
-  onImported: (result: ImportResult) => Promise<void> | void;
+  onImported: (result?: ImportResult) => Promise<void> | void;
 }) {
   const { pushToast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -30,10 +30,22 @@ export default function WhoopDropzone({
 
     setUploading(true);
     try {
+      const jsonFile = selected.find((file) => file.name.toLowerCase().endsWith(".json"));
+      if (jsonFile) {
+        const parsed = JSON.parse(await jsonFile.text()) as unknown;
+        const result = await api.importAppleHealth(parsed);
+        await onImported();
+        pushToast(
+          `Imported ${result.upserted.physiological_cycles} Apple Health days & ${result.upserted.workouts} workouts`,
+          "ok",
+        );
+        return;
+      }
+
       const zipFile = selected.find((file) => file.name.toLowerCase().endsWith(".zip"));
       const csvFiles = selected.filter((file) => file.name.toLowerCase().endsWith(".csv"));
 
-      let payload: { files?: Array<{ name: string; content: string }>; zipBase64?: string } = {};
+      const payload: { files?: Array<{ name: string; content: string }>; zipBase64?: string } = {};
       if (zipFile) {
         const buf = await zipFile.arrayBuffer();
         payload.zipBase64 = bufferToBase64(buf);
@@ -45,7 +57,7 @@ export default function WhoopDropzone({
       }
 
       if (!payload.zipBase64 && (!payload.files || payload.files.length === 0)) {
-        pushToast("Drop WHOOP .csv files or a WHOOP export .zip archive.", "error");
+        pushToast("Drop WHOOP .csv/.zip files or an Apple Health Auto Export .json file.", "error");
         return;
       }
 
@@ -85,9 +97,9 @@ export default function WhoopDropzone({
         ref={inputRef}
         type="file"
         multiple
-        accept=".csv,.zip,application/zip,text/csv"
+        accept=".csv,.zip,.json,application/zip,text/csv,application/json"
         className="sr-only"
-        aria-label="Upload WHOOP CSV or ZIP files"
+        aria-label="Upload WHOOP CSV/ZIP or Apple Health JSON files"
         onChange={(event) => {
           if (event.target.files?.length) {
             void processFileList(event.target.files);
@@ -97,9 +109,9 @@ export default function WhoopDropzone({
       <div className="whoop-dropzone-copy">
         <FileArchive {...compactIcon} />
         <div>
-          <strong>Drop WHOOP export ZIP or CSVs here</strong>
+          <strong>Drop WHOOP ZIP/CSVs or Apple Health JSON here</strong>
           <p className="muted">
-            Supports physiological_cycles.csv, sleeps.csv, workouts.csv, and journal_entries.csv — processed locally into SQLite.
+            Supports WHOOP exports (cycles, sleeps, workouts, journal) and Health Auto Export JSON — source-tagged in local SQLite without blending baselines.
           </p>
         </div>
       </div>

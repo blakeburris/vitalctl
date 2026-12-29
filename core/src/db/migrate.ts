@@ -191,6 +191,28 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    name: "005_biometrics_sources",
+    up: (db) => {
+      const addSourceCols = (table: string, withExperimental: boolean) => {
+        if (!hasColumn(db, table, "source")) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN source TEXT NOT NULL DEFAULT 'whoop';`);
+        }
+        if (withExperimental && !hasColumn(db, table, "experimental")) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN experimental INTEGER NOT NULL DEFAULT 0;`);
+        }
+      };
+      addSourceCols("physiological_cycles", true);
+      addSourceCols("sleeps", true);
+      addSourceCols("workouts", true);
+      addSourceCols("journal_entries", false);
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_cycles_source ON physiological_cycles(source, wake_onset);
+        CREATE INDEX IF NOT EXISTS idx_sleeps_source ON sleeps(source, sleep_onset);
+        CREATE INDEX IF NOT EXISTS idx_workouts_source ON workouts(source, workout_start);
+      `);
+    },
+  },
 ];
 
 function backupBeforeMigration(db: HealthDb, firstPendingName: string): string | null {
