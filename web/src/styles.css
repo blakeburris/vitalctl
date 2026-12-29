@@ -216,11 +216,15 @@ a:focus-visible,
 }
 
 .brand strong {
-  letter-spacing: -0.03em;
+  letter-spacing: -0.04em;
   font-size: var(--text-lg);
-  font-weight: 600;
+  font-weight: 700;
   display: block;
   line-height: var(--leading-tight);
+}
+
+.brand-ctl {
+  color: var(--cool);
 }
 
 .brand p,

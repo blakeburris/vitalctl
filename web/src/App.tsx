@@ -173,7 +173,9 @@ export default function App() {
         <div className="brand">
           <BrandMark className="brand-mark" />
           <div>
-            <strong>vitalctl</strong>
+            <strong>
+              vital<span className="brand-ctl">ctl</span>
+            </strong>
             <p>Local sleep and health hub</p>
           </div>
         </div>
