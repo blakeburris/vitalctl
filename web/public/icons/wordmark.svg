@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 72" width="320" height="72" role="img" aria-label="vitalctl">
+  <defs>
+    <linearGradient id="vitalctl-bg" x1="6" y1="4" x2="62" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#141c28" />
+      <stop offset="1" stop-color="#07090d" />
+    </linearGradient>
+    <linearGradient id="vitalctl-wave" x1="10" y1="22" x2="58" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22d3ee" />
+      <stop offset="0.52" stop-color="#818cf8" />
+      <stop offset="1" stop-color="#fb7185" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="64" height="64" rx="16" fill="url(#vitalctl-bg)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
+  <path
+    d="M14 39c4.8-10.5 11.2-10.5 16 0h3.1L37 21.5 41.5 52.5 44.8 39H58"
+    fill="none"
+    stroke="url(#vitalctl-wave)"
+    stroke-width="5.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <text
+    x="84"
+    y="50"
+    font-family="Inter Variable, Inter, system-ui, -apple-system, sans-serif"
+    font-size="44"
+    font-weight="700"
+    letter-spacing="-2"
+  >
+    <tspan fill="#f8fafc">vital</tspan><tspan fill="#38bdf8">ctl</tspan>
+  </text>
+</svg>
