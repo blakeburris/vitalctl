@@ -35,9 +35,16 @@ import {
   resolveBiometricSource,
 } from "./db/whoop-query.js";
 import { attachMcpHttp } from "./mcp.js";
+import {
+  evaluateAutopilot,
+  getAutopilotConfig,
+  listAutopilotLogs,
+  updateAutopilotConfig,
+} from "./autopilot.js";
+import { assertSide } from "./adapters/types.js";
 import { PodService } from "./pod-service.js";
 import type { Runtime } from "./runtime.js";
-import type { ProfileId } from "./db/schedule.js";
+import { resolveDefaultScheduleSide, type ProfileId } from "./db/schedule.js";
 
 export class HttpError extends Error {
   constructor(
@@ -380,6 +387,50 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
         throw new HttpError(404, "Alert not found");
       }
       res.json(alert);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/autopilot/config", (req, res, next) => {
+    try {
+      const rawSide = typeof req.query.side === "string" ? req.query.side : undefined;
+      const side = rawSide ? assertSide(rawSide) : resolveDefaultScheduleSide(runtime.db);
+      res.json(getAutopilotConfig(runtime.db, side));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.put("/api/autopilot/config", (req, res, next) => {
+    try {
+      const rawSide =
+        typeof req.body?.side === "string" && req.body.side
+          ? req.body.side
+          : typeof req.query.side === "string" && req.query.side
+            ? req.query.side
+            : undefined;
+      const side = rawSide ? assertSide(rawSide) : resolveDefaultScheduleSide(runtime.db);
+      res.json(updateAutopilotConfig(runtime.db, side, req.body ?? {}));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/autopilot/preview", (req, res, next) => {
+    try {
+      const rawSide = typeof req.query.side === "string" ? req.query.side : undefined;
+      const side = rawSide ? assertSide(rawSide) : resolveDefaultScheduleSide(runtime.db);
+      res.json(evaluateAutopilot(runtime.db, side));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/autopilot/logs", (req, res, next) => {
+    try {
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : 30;
+      res.json(listAutopilotLogs(runtime.db, limit));
     } catch (error) {
       next(error);
     }
