@@ -78,7 +78,7 @@ describe("HTTP API", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     const listed = (await mcp.json()) as { result: { tools: unknown[] } };
-    expect(listed.result.tools.length).toBe(8);
+    expect(listed.result.tools.length).toBe(12);
   });
 
   it("redirects the portal to /vitalctl and keeps /api available", async () => {

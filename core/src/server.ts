@@ -28,6 +28,14 @@ import {
   todayLocal,
 } from "./db/checklist.js";
 import {
+  createExperiment,
+  deleteExperiment,
+  listExperiments,
+  logExperimentDay,
+  updateExperimentStatus,
+  type ExperimentStatus,
+} from "./db/experiments.js";
+import {
   getPhysiologyStability,
   getSleepSummary,
   getTrends,
@@ -673,6 +681,60 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
           ? req.query.source.trim()
           : undefined;
       res.json(getCorrelations(runtime.db, source));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/experiments", (req, res, next) => {
+    try {
+      const includeArchived = req.query.archived === "1" || req.query.archived === "true";
+      res.json(listExperiments(runtime.db, includeArchived));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/experiments", (req, res, next) => {
+    try {
+      res.json(createExperiment(runtime.db, req.body ?? {}));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/experiments/:id/day", (req, res, next) => {
+    try {
+      const id = parsePositiveInt(req.params.id, "experiment id");
+      res.json(
+        logExperimentDay(runtime.db, id, {
+          date: typeof req.body?.date === "string" ? req.body.date : undefined,
+          adhered: req.body?.adhered !== false,
+          condition: req.body?.condition,
+          notes: req.body?.notes,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/experiments/:id/status", (req, res, next) => {
+    try {
+      const id = parsePositiveInt(req.params.id, "experiment id");
+      const status = String(req.body?.status ?? "") as ExperimentStatus;
+      res.json(updateExperimentStatus(runtime.db, id, status));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/api/experiments/:id", (req, res, next) => {
+    try {
+      const id = parsePositiveInt(req.params.id, "experiment id");
+      const removed = deleteExperiment(runtime.db, id);
+      if (!removed) throw new HttpError(404, "Experiment not found");
+      res.json({ deleted: true });
     } catch (error) {
       next(error);
     }

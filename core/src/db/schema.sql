@@ -219,6 +219,32 @@ CREATE TABLE IF NOT EXISTS autopilot_logs (
   skipped_reasons_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS experiments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  hypothesis TEXT,
+  design TEXT NOT NULL DEFAULT 'alternating',
+  checklist_item_id INTEGER,
+  metric TEXT NOT NULL DEFAULT 'hrv',
+  source TEXT NOT NULL DEFAULT 'auto',
+  block_days INTEGER NOT NULL DEFAULT 2,
+  target_days INTEGER NOT NULL DEFAULT 14,
+  status TEXT NOT NULL DEFAULT 'active',
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS experiment_days (
+  experiment_id INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  condition TEXT NOT NULL CHECK (condition IN ('treatment', 'control')),
+  adhered INTEGER NOT NULL DEFAULT 1,
+  notes TEXT,
+  PRIMARY KEY (experiment_id, date),
+  FOREIGN KEY (experiment_id) REFERENCES experiments(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_sleeps_cycle ON sleeps(cycle_start);
 CREATE INDEX IF NOT EXISTS idx_workouts_start ON workouts(workout_start);
 CREATE INDEX IF NOT EXISTS idx_journal_cycle ON journal_entries(cycle_start);
@@ -227,3 +253,4 @@ CREATE INDEX IF NOT EXISTS idx_pod_logs_at ON pod_action_logs(at);
 CREATE INDEX IF NOT EXISTS idx_pod_alerts_active ON pod_alerts(acknowledged_at, resolved_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_schedule_points_side_profile ON schedule_points(side, profile_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_autopilot_logs_at ON autopilot_logs(at);
+CREATE INDEX IF NOT EXISTS idx_experiment_days_exp ON experiment_days(experiment_id, date);
