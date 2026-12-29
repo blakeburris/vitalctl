@@ -17,6 +17,7 @@ export interface ScheduleState {
   enabled: boolean;
   paused: boolean;
   activeSide: "left" | "right" | "solo";
+  scheduledSide: "left" | "right" | "solo";
   lastAppliedAt: string | null;
   lastAppliedLevel: number | null;
   lastAppliedProfile: string | null;
@@ -43,15 +44,20 @@ export function getScheduleState(db: HealthDb): ScheduleState {
     enabled: number;
     paused: number;
     active_side: string;
+    scheduled_side?: string | null;
     last_applied_at: string | null;
     last_applied_level: number | null;
     last_applied_profile: string | null;
     last_applied_point: string | null;
   }>("SELECT * FROM schedule_state WHERE id = 1");
+  const activeSide = (row?.active_side as ScheduleState["activeSide"]) || "solo";
+  const scheduledSide =
+    (row?.scheduled_side as ScheduleState["scheduledSide"]) || activeSide;
   return {
     enabled: Boolean(row?.enabled ?? 1),
     paused: Boolean(row?.paused ?? 0),
-    activeSide: (row?.active_side as ScheduleState["activeSide"]) || "solo",
+    activeSide,
+    scheduledSide,
     lastAppliedAt: row?.last_applied_at ?? null,
     lastAppliedLevel: row?.last_applied_level ?? null,
     lastAppliedProfile: row?.last_applied_profile ?? null,
@@ -82,6 +88,14 @@ export function setActiveSide(
 ): ScheduleState {
   db.run("UPDATE schedule_state SET active_side = ? WHERE id = 1", [side]);
   db.run("UPDATE pod_state SET side = ? WHERE id = 1", [side]);
+  return getScheduleState(db);
+}
+
+export function setScheduledSide(
+  db: HealthDb,
+  side: "left" | "right" | "solo",
+): ScheduleState {
+  db.run("UPDATE schedule_state SET scheduled_side = ? WHERE id = 1", [side]);
   return getScheduleState(db);
 }
 

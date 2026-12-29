@@ -4,6 +4,8 @@ import path from "node:path";
 import { HealthDb } from "../src/db/client.js";
 import { migrate } from "../src/db/migrate.js";
 import { MockPodAdapter } from "../src/adapters/mock.js";
+import type { PodAdapter } from "../src/adapters/types.js";
+import { PodService } from "../src/pod-service.js";
 import { CurveScheduler } from "../src/scheduler.js";
 import type { Runtime } from "../src/runtime.js";
 import type { VitalctlConfig } from "../src/config.js";
@@ -38,8 +40,12 @@ export function testConfig(dir: string, overrides: Partial<VitalctlConfig> = {})
   };
 }
 
-export function testRuntime(db: HealthDb, config: VitalctlConfig): Runtime {
-  const adapter = new MockPodAdapter();
-  const scheduler = new CurveScheduler({ db, adapter, config, intervalMs: 60_000 });
-  return { config, db, adapter, scheduler };
+export function testRuntime(
+  db: HealthDb,
+  config: VitalctlConfig,
+  adapter: PodAdapter = new MockPodAdapter(),
+): Runtime {
+  const pod = new PodService({ config, db, adapter });
+  const scheduler = new CurveScheduler({ db, adapter, config, pod, intervalMs: 60_000 });
+  return { config, db, adapter, pod, scheduler };
 }

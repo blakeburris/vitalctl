@@ -1,5 +1,4 @@
 import type { Runtime } from "./runtime.js";
-import { PodService } from "./pod-service.js";
 import {
   addItem,
   getDayChecklist,
@@ -96,7 +95,7 @@ export async function callMcpTool(
   runtime: Runtime,
   name: string,
   args: Record<string, unknown> = {},
-  pod = new PodService(runtime),
+  pod = runtime.pod,
 ): Promise<unknown> {
   switch (name) {
     case "get_pod_status":

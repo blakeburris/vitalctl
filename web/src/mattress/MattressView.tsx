@@ -292,7 +292,7 @@ export default function MattressView({
           ) : null}
 
           <div className="control-section">
-            <p className="field-label" id="pod-side-label">Pod zones</p>
+            <p className="field-label" id="pod-side-label">Viewing zone</p>
             <div className="zone-chip-grid" role="tablist" aria-labelledby="pod-side-label">
               {SIDES.map((option) => {
                 const tone = zoneChipTone(option);
@@ -310,7 +310,7 @@ export default function MattressView({
                           setSide(option);
                           await api.podSide(option);
                         },
-                        `Active zone: ${option}`,
+                        `Viewing ${option} zone (schedule unchanged)`,
                         false,
                         { side: option },
                       )
@@ -473,9 +473,33 @@ export default function MattressView({
               <Clock {...compactIcon} />
               {schedule?.state.paused
                 ? "Schedule paused — automatic stage changes are suspended."
-                : `Tonight (${schedule?.currentProfile ?? "weekday"}): ${activeStageText}`}
+                : `Tonight (${schedule?.currentProfile ?? "weekday"} · ${schedule?.state.scheduledSide ?? "solo"}): ${activeStageText}`}
             </span>
             {isDirty ? <span className="dirty-pill">Unsaved changes</span> : null}
+          </div>
+
+          <div className="control-section">
+            <p className="field-label" id="schedule-side-label">Scheduled zone</p>
+            <div className="segmented" role="tablist" aria-labelledby="schedule-side-label">
+              {SIDES.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="tab"
+                  aria-selected={(schedule?.state.scheduledSide ?? "solo") === option}
+                  className={(schedule?.state.scheduledSide ?? "solo") === option ? "active" : ""}
+                  disabled={controlsDisabled}
+                  onClick={() =>
+                    run(
+                      () => api.scheduleSide(option),
+                      `Overnight schedule targeting ${option}`,
+                    )
+                  }
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="control-section">

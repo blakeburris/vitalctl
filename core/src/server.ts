@@ -89,7 +89,7 @@ function parseDaysParam(raw: unknown, fallback: number): number {
 
 export function createApp(runtime: Runtime): { app: express.Express; pod: PodService } {
   const app = express();
-  const pod = new PodService(runtime);
+  const pod = runtime.pod;
 
   app.use(
     cors((req, callback) => {
@@ -134,7 +134,8 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
   app.get("/api/pod/status", async (req, res, next) => {
     try {
       const force = req.query.refresh === "1" || req.query.refresh === "true";
-      res.json(await pod.getStatus(force));
+      const side = typeof req.query.side === "string" && req.query.side ? req.query.side : undefined;
+      res.json(await pod.getStatus(force, side));
     } catch (error) {
       next(error);
     }
@@ -166,7 +167,8 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
 
   app.post("/api/pod/nudge", async (req, res, next) => {
     try {
-      res.json(await pod.nudge(Number(req.body?.delta ?? 0), "api"));
+      const side = typeof req.body?.side === "string" && req.body.side ? req.body.side : undefined;
+      res.json(await pod.nudge(Number(req.body?.delta ?? 0), "api", side));
     } catch (error) {
       next(error);
     }
@@ -175,6 +177,14 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
   app.post("/api/pod/side", (req, res, next) => {
     try {
       res.json(pod.setSide(String(req.body?.side ?? "solo")));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/schedule/side", (req, res, next) => {
+    try {
+      res.json(pod.setScheduledSide(String(req.body?.side ?? "solo"), "api"));
     } catch (error) {
       next(error);
     }

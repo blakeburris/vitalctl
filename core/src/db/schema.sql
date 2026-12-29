@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS schedule_state (
   enabled INTEGER NOT NULL DEFAULT 1,
   paused INTEGER NOT NULL DEFAULT 0,
   active_side TEXT NOT NULL DEFAULT 'solo',
+  scheduled_side TEXT NOT NULL DEFAULT 'solo',
   last_applied_at TEXT,
   last_applied_level INTEGER,
   last_applied_profile TEXT,

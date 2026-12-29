@@ -29,6 +29,7 @@ export interface StatusFile {
   demo: boolean;
   powered: boolean;
   side: string;
+  scheduledSide?: string;
   level: number;
   targetLevel: number;
   currentTempF: number | null;
