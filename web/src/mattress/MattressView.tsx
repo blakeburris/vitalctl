@@ -71,6 +71,7 @@ export default function MattressView({
   const [status, setStatus] = useState<PodStatus | null>(sharedPod);
   const [schedule, setSchedule] = useState<ScheduleSnapshot | null>(null);
   const [side, setSide] = useState<PodSide>(sharedPod?.side ?? "solo");
+  const [scheduleZone, setScheduleZone] = useState<PodSide>("solo");
   const [level, setLevel] = useState(sharedPod?.level ?? 0);
   const [profile, setProfile] = useState<"weekday" | "weekend">("weekday");
   const [draft, setDraft] = useState<SchedulePoint[]>([]);
@@ -86,7 +87,13 @@ export default function MattressView({
   const draggingRef = useRef(false);
   const dirtyRef = useRef(false);
 
-  const savedPoints = schedule?.profiles[profile] ?? [];
+  const scheduleMode = schedule?.mode ?? schedule?.state.mode ?? "solo";
+  const effectiveZone: PodSide =
+    scheduleMode === "solo" ? "solo" : scheduleZone === "right" ? "right" : "left";
+  const activeZoneState = schedule?.zones?.[effectiveZone] ?? schedule?.zone ?? null;
+  const zoneProfiles =
+    schedule?.allProfiles?.[effectiveZone] ?? schedule?.profiles ?? { weekday: [], weekend: [] };
+  const savedPoints = zoneProfiles[profile] ?? [];
   const isDirty = Boolean(schedule) && !pointsEqual(draft, savedPoints);
   dirtyRef.current = isDirty;
 
@@ -100,19 +107,33 @@ export default function MattressView({
     setLoading(false);
   }, [sharedPod, busy]);
 
-  async function refresh(syncDraft = false, targetProfile = profile) {
+  async function refresh(
+    syncDraft = false,
+    targetProfile = profile,
+    targetZone: PodSide = effectiveZone,
+  ) {
     const [pod, curve, activeAlerts] = await Promise.all([
       api.podStatus(false),
-      api.schedule(),
+      api.schedule(targetZone),
       api.alerts(true).catch(() => [] as PodAlert[]),
     ]);
+    const resolvedMode = curve.mode ?? curve.state.mode ?? "solo";
+    const nextZone: PodSide =
+      resolvedMode === "solo"
+        ? "solo"
+        : targetZone === "right"
+          ? "right"
+          : "left";
     setStatus(pod);
     setSchedule(curve);
+    setScheduleZone(nextZone);
     setAlerts(activeAlerts);
     setSide(pod.side);
     setLevel(pod.level);
     if (syncDraft || !dirtyRef.current) {
-      setDraft(curve.profiles[targetProfile]);
+      const nextPoints =
+        curve.allProfiles?.[nextZone]?.[targetProfile] ?? curve.profiles[targetProfile];
+      setDraft(nextPoints);
     }
     setLoading(false);
     onPodChange?.(pod);
@@ -128,13 +149,17 @@ export default function MattressView({
       .then(([pod, curve, activeAlerts]) => {
         if (!active) return;
         const initialProfile = curve.currentProfile ?? "weekday";
+        const initialMode = curve.mode ?? curve.state.mode ?? "solo";
+        const initialZone: PodSide =
+          initialMode === "solo" ? "solo" : curve.side === "right" ? "right" : "left";
         setStatus(pod);
         setSchedule(curve);
+        setScheduleZone(initialZone);
         setAlerts(activeAlerts);
         setSide(pod.side);
         setLevel(pod.level);
         setProfile(initialProfile);
-        setDraft(curve.profiles[initialProfile]);
+        setDraft(curve.allProfiles?.[initialZone]?.[initialProfile] ?? curve.profiles[initialProfile]);
         setLoading(false);
         onPodChange?.(pod);
       })
@@ -224,7 +249,9 @@ export default function MattressView({
       return;
     }
     setProfile(next);
-    if (schedule) setDraft(schedule.profiles[next]);
+    if (schedule) {
+      setDraft(schedule.allProfiles?.[effectiveZone]?.[next] ?? schedule.profiles[next]);
+    }
   }
 
   function confirmDiscardAndSwitch() {
@@ -232,7 +259,18 @@ export default function MattressView({
     const next = pendingProfile;
     setPendingProfile(null);
     setProfile(next);
-    if (schedule) setDraft(schedule.profiles[next]);
+    if (schedule) {
+      setDraft(schedule.allProfiles?.[effectiveZone]?.[next] ?? schedule.profiles[next]);
+    }
+  }
+
+  function selectScheduleZone(nextZone: PodSide) {
+    if (nextZone === effectiveZone) return;
+    setPreviewPreset(null);
+    setScheduleZone(nextZone);
+    if (schedule?.allProfiles?.[nextZone]) {
+      setDraft(schedule.allProfiles[nextZone][profile]);
+    }
   }
 
   function zoneChipSummary(option: PodSide): string {
@@ -257,7 +295,9 @@ export default function MattressView({
   }
 
   const combinedError = error ?? status?.error ?? null;
-  const awayUntilIso = schedule?.state.awayUntil ?? null;
+  const zonePaused = activeZoneState ? activeZoneState.paused : Boolean(schedule?.state.paused);
+  const zoneEnabled = activeZoneState ? activeZoneState.enabled : Boolean(schedule?.state.enabled ?? true);
+  const awayUntilIso = activeZoneState ? activeZoneState.awayUntil : (schedule?.state.awayUntil ?? null);
   const awayActive = Boolean(awayUntilIso && Date.parse(awayUntilIso) > Date.now());
   const awayUntilLabel = awayUntilIso
     ? new Date(awayUntilIso).toLocaleString(undefined, {
@@ -276,12 +316,16 @@ export default function MattressView({
     return d.toISOString();
   }
 
-  const activeStageText = schedule?.activePoint
-    ? `${formatClock(schedule.activePoint.time)} · ${formatLevel(schedule.activePoint.level)}${
-        schedule.activePoint.label ? ` (${schedule.activePoint.label})` : ""
+  const zonePreview = schedule?.zonePreviews?.[effectiveZone];
+  const zoneActivePoint = zonePreview ? zonePreview.activePoint : schedule?.activePoint;
+  const zoneNextPoint = zonePreview ? zonePreview.nextPoint : schedule?.nextPoint;
+
+  const activeStageText = zoneActivePoint
+    ? `${formatClock(zoneActivePoint.time)} · ${formatLevel(zoneActivePoint.level)}${
+        zoneActivePoint.label ? ` (${zoneActivePoint.label})` : ""
       }`
-    : schedule?.nextPoint
-      ? `Daytime standby · Next ${formatClock(schedule.nextPoint.time)} (${formatLevel(schedule.nextPoint.level)})`
+    : zoneNextPoint
+      ? `Daytime standby · Next ${formatClock(zoneNextPoint.time)} (${formatLevel(zoneNextPoint.level)})`
       : "Daytime standby (starts tonight)";
 
   return (
@@ -520,37 +564,136 @@ export default function MattressView({
               disabled={controlsDisabled}
               onClick={() =>
                 run(
-                  () => (schedule?.state.paused ? api.resumeSchedule() : api.pauseSchedule()),
-                  schedule?.state.paused ? "Schedule resumed" : "Schedule paused",
+                  () => (zonePaused ? api.resumeSchedule(effectiveZone) : api.pauseSchedule(effectiveZone)),
+                  zonePaused
+                    ? `Schedule resumed (${effectiveZone})`
+                    : `Schedule paused (${effectiveZone})`,
                 )
               }
             >
-              {schedule?.state.paused ? <Play {...compactIcon} /> : <Pause {...compactIcon} />}
-              {schedule?.state.paused ? "Resume schedule" : "Pause schedule"}
+              {zonePaused ? <Play {...compactIcon} /> : <Pause {...compactIcon} />}
+              {zonePaused ? `Resume ${effectiveZone}` : `Pause ${effectiveZone}`}
             </button>
           </div>
 
-          <div className={`schedule-banner ${schedule?.state.paused || awayActive ? "paused" : ""}`}>
+          <div className="control-section">
+            <p className="field-label" id="schedule-mode-label">Schedule mode</p>
+            <div className="segmented" role="tablist" aria-labelledby="schedule-mode-label">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scheduleMode === "solo"}
+                className={scheduleMode === "solo" ? "active" : ""}
+                disabled={controlsDisabled}
+                onClick={() =>
+                  run(
+                    async () => {
+                      await api.scheduleMode("solo");
+                      setScheduleZone("solo");
+                    },
+                    "Switched to unified Solo schedule",
+                    true,
+                  )
+                }
+              >
+                Solo (unified)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scheduleMode === "dual"}
+                className={scheduleMode === "dual" ? "active" : ""}
+                disabled={controlsDisabled}
+                onClick={() =>
+                  run(
+                    async () => {
+                      await api.scheduleMode("dual");
+                      setScheduleZone("left");
+                    },
+                    "Switched to independent Dual-zone schedules",
+                    true,
+                  )
+                }
+              >
+                Dual-zone (Left & Right)
+              </button>
+            </div>
+          </div>
+
+          {scheduleMode === "dual" ? (
+            <div className="control-section">
+              <div className="away-head">
+                <p className="field-label" id="schedule-zone-label">Editing zone schedule</p>
+                <button
+                  type="button"
+                  className="btn compact ghost"
+                  disabled={controlsDisabled}
+                  onClick={() =>
+                    run(
+                      () => api.updateZone(effectiveZone, { enabled: !zoneEnabled }),
+                      zoneEnabled
+                        ? `Disabled ${effectiveZone} schedule`
+                        : `Enabled ${effectiveZone} schedule`,
+                    )
+                  }
+                >
+                  {zoneEnabled ? `Disable ${effectiveZone}` : `Enable ${effectiveZone}`}
+                </button>
+              </div>
+              <div className="segmented" role="tablist" aria-labelledby="schedule-zone-label">
+                {(["left", "right"] as PodSide[]).map((zSide) => {
+                  const z = schedule?.zones?.[zSide];
+                  const zAway = Boolean(z?.awayUntil && Date.parse(z.awayUntil) > Date.now());
+                  const zStatus = !z?.enabled
+                    ? "Off"
+                    : zAway
+                      ? "Away"
+                      : z?.paused
+                        ? "Paused"
+                        : "On";
+                  return (
+                    <button
+                      key={zSide}
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveZone === zSide}
+                      className={effectiveZone === zSide ? "active" : ""}
+                      disabled={busy}
+                      onClick={() => selectScheduleZone(zSide)}
+                    >
+                      {zSide === "left" ? "Left" : "Right"} · {zStatus}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div className={`schedule-banner ${zonePaused || awayActive || !zoneEnabled ? "paused" : ""}`}>
             <span className="heading-with-icon">
               {awayActive ? <Plane {...compactIcon} /> : <Clock {...compactIcon} />}
-              {awayActive
-                ? `Away until ${awayUntilLabel} — all scheduled stages blocked.`
-                : schedule?.state.paused
-                  ? "Schedule paused — automatic stage changes are suspended."
-                  : `Tonight (${schedule?.currentProfile ?? "weekday"} · ${schedule?.state.scheduledSide ?? "solo"}): ${activeStageText}`}
+              {!zoneEnabled
+                ? `${effectiveZone} schedule disabled — automatic stages will not run on this side.`
+                : awayActive
+                  ? `${effectiveZone} away until ${awayUntilLabel} — all scheduled stages blocked.`
+                  : zonePaused
+                    ? `${effectiveZone} schedule paused — automatic stage changes are suspended.`
+                    : `Tonight (${schedule?.currentProfile ?? "weekday"} · ${effectiveZone}): ${activeStageText}`}
             </span>
             {isDirty ? <span className="dirty-pill">Unsaved changes</span> : null}
           </div>
 
           <div className="control-section away-panel">
             <div className="away-head">
-              <p className="field-label">Away mode (blocks all stages)</p>
+              <p className="field-label">Away mode ({effectiveZone} · blocks all stages)</p>
               {awayActive ? (
                 <button
                   type="button"
                   className="btn compact"
                   disabled={controlsDisabled}
-                  onClick={() => run(() => api.clearAway(), "Away mode ended")}
+                  onClick={() =>
+                    run(() => api.clearAway(effectiveZone), `Away mode ended (${effectiveZone})`)
+                  }
                 >
                   <Play {...compactIcon} />
                   End away mode
@@ -565,8 +708,8 @@ export default function MattressView({
                   disabled={controlsDisabled}
                   onClick={() =>
                     run(
-                      () => api.setAway(presetAwayIso(1, 12), true),
-                      "Away mode set until tomorrow 12:00 PM",
+                      () => api.setAway(presetAwayIso(1, 12), true, effectiveZone),
+                      `Away mode set for ${effectiveZone} until tomorrow 12:00 PM`,
                     )
                   }
                 >
@@ -579,8 +722,8 @@ export default function MattressView({
                   disabled={controlsDisabled}
                   onClick={() =>
                     run(
-                      () => api.setAway(presetAwayIso(3, 18), true),
-                      "Away mode set for 3 days",
+                      () => api.setAway(presetAwayIso(3, 18), true, effectiveZone),
+                      `Away mode set for ${effectiveZone} (3 days)`,
                     )
                   }
                 >
@@ -605,8 +748,8 @@ export default function MattressView({
                         return;
                       }
                       void run(
-                        () => api.setAway(new Date(ts).toISOString(), true),
-                        "Away mode enabled",
+                        () => api.setAway(new Date(ts).toISOString(), true, effectiveZone),
+                        `Away mode enabled (${effectiveZone})`,
                       );
                       setAwayInput("");
                     }}
@@ -616,30 +759,6 @@ export default function MattressView({
                 </div>
               </div>
             ) : null}
-          </div>
-
-          <div className="control-section">
-            <p className="field-label" id="schedule-side-label">Scheduled zone</p>
-            <div className="segmented" role="tablist" aria-labelledby="schedule-side-label">
-              {SIDES.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  role="tab"
-                  aria-selected={(schedule?.state.scheduledSide ?? "solo") === option}
-                  className={(schedule?.state.scheduledSide ?? "solo") === option ? "active" : ""}
-                  disabled={controlsDisabled}
-                  onClick={() =>
-                    run(
-                      () => api.scheduleSide(option),
-                      `Overnight schedule targeting ${option}`,
-                    )
-                  }
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="control-section">
@@ -725,10 +844,10 @@ export default function MattressView({
                     setPreviewPreset(null);
                     void run(
                       async () => {
-                        await api.saveProfile("weekday", chosen.weekday);
-                        await api.saveProfile("weekend", chosen.weekend);
+                        await api.saveProfile("weekday", chosen.weekday, effectiveZone);
+                        await api.saveProfile("weekend", chosen.weekend, effectiveZone);
                       },
-                      `Applied ${chosen.name} to Weekday & Weekend`,
+                      `Applied ${chosen.name} to ${effectiveZone} Weekday & Weekend`,
                       true,
                     );
                   }}
@@ -852,8 +971,8 @@ export default function MattressView({
               disabled={controlsDisabled || invalidCount > 0 || !isDirty}
               onClick={() =>
                 run(
-                  () => api.saveProfile(profile, draft),
-                  `Saved ${profile} curve`,
+                  () => api.saveProfile(profile, draft, effectiveZone),
+                  `Saved ${effectiveZone} ${profile} curve`,
                   true,
                 )
               }

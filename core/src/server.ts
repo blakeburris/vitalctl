@@ -190,9 +190,42 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     }
   });
 
-  app.post("/api/pod/warmup", (_req, res, next) => {
+  app.post("/api/schedule/mode", (req, res, next) => {
     try {
-      res.json(pod.winterWarmup());
+      res.json(pod.setMode(String(req.body?.mode ?? "solo"), "api"));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/schedule/zone", (req, res, next) => {
+    try {
+      const side = String(req.body?.side ?? "");
+      if (!side) throw new HttpError(400, "side is required");
+      res.json(
+        pod.updateZone(
+          side,
+          {
+            enabled: typeof req.body?.enabled === "boolean" ? req.body.enabled : undefined,
+            paused: typeof req.body?.paused === "boolean" ? req.body.paused : undefined,
+          },
+          "api",
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/pod/warmup", (req, res, next) => {
+    try {
+      const side =
+        typeof req.body?.side === "string" && req.body.side
+          ? req.body.side
+          : typeof req.query.side === "string" && req.query.side
+            ? req.query.side
+            : undefined;
+      res.json(pod.winterWarmup(side));
     } catch (error) {
       next(error);
     }
@@ -207,9 +240,10 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     }
   });
 
-  app.get("/api/schedule", (_req, res, next) => {
+  app.get("/api/schedule", (req, res, next) => {
     try {
-      res.json(pod.getSchedule());
+      const side = typeof req.query.side === "string" && req.query.side ? req.query.side : undefined;
+      res.json(pod.getSchedule(side));
     } catch (error) {
       next(error);
     }
@@ -224,31 +258,55 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
       if (!Array.isArray(req.body?.points)) {
         throw new HttpError(400, "points must be an array");
       }
-      res.json(pod.updateProfile(profile, req.body.points));
+      const side =
+        typeof req.body?.side === "string" && req.body.side
+          ? req.body.side
+          : typeof req.query.side === "string" && req.query.side
+            ? req.query.side
+            : undefined;
+      res.json(pod.updateProfile(profile, req.body.points, side));
     } catch (error) {
       next(error);
     }
   });
 
-  app.post("/api/schedule/pause", (_req, res, next) => {
+  app.post("/api/schedule/pause", (req, res, next) => {
     try {
-      res.json(pod.pauseSchedule(true));
+      const side =
+        typeof req.body?.side === "string" && req.body.side
+          ? req.body.side
+          : typeof req.query.side === "string" && req.query.side
+            ? req.query.side
+            : undefined;
+      res.json(pod.pauseSchedule(true, "api", side));
     } catch (error) {
       next(error);
     }
   });
 
-  app.post("/api/schedule/resume", (_req, res, next) => {
+  app.post("/api/schedule/resume", (req, res, next) => {
     try {
-      res.json(pod.pauseSchedule(false));
+      const side =
+        typeof req.body?.side === "string" && req.body.side
+          ? req.body.side
+          : typeof req.query.side === "string" && req.query.side
+            ? req.query.side
+            : undefined;
+      res.json(pod.pauseSchedule(false, "api", side));
     } catch (error) {
       next(error);
     }
   });
 
-  app.post("/api/schedule/toggle", (_req, res, next) => {
+  app.post("/api/schedule/toggle", (req, res, next) => {
     try {
-      res.json(pod.toggleSchedule());
+      const side =
+        typeof req.body?.side === "string" && req.body.side
+          ? req.body.side
+          : typeof req.query.side === "string" && req.query.side
+            ? req.query.side
+            : undefined;
+      res.json(pod.toggleSchedule("api", side));
     } catch (error) {
       next(error);
     }
@@ -262,15 +320,25 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
           ? null
           : String(rawUntil);
       const powerOff = req.body?.powerOff !== false;
-      res.json(await pod.setAway(until, { powerOff, source: "api" }));
+      const rawSide = req.body?.side ?? req.query.side;
+      const side =
+        rawSide === "all" || rawSide === "left" || rawSide === "right" || rawSide === "solo"
+          ? rawSide
+          : undefined;
+      res.json(await pod.setAway(until, { powerOff, source: "api", side }));
     } catch (error) {
       next(error);
     }
   });
 
-  app.delete("/api/schedule/away", async (_req, res, next) => {
+  app.delete("/api/schedule/away", async (req, res, next) => {
     try {
-      res.json(await pod.setAway(null, { powerOff: false, source: "api" }));
+      const rawSide = req.body?.side ?? req.query.side;
+      const side =
+        rawSide === "all" || rawSide === "left" || rawSide === "right" || rawSide === "solo"
+          ? rawSide
+          : undefined;
+      res.json(await pod.setAway(null, { powerOff: false, source: "api", side }));
     } catch (error) {
       next(error);
     }
