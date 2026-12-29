@@ -2388,3 +2388,66 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ——— Alerts & Away Mode ——— */
+
+.alert-stack {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.pod-alert-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.1);
+}
+
+.pod-alert-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pod-alert-body strong {
+  color: #fda4af;
+}
+
+.away-panel {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.away-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.away-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.away-custom {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.away-custom input[type="datetime-local"] {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: var(--text-xs);
+}

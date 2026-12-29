@@ -254,6 +254,59 @@ export function createApp(runtime: Runtime): { app: express.Express; pod: PodSer
     }
   });
 
+  app.post("/api/schedule/away", async (req, res, next) => {
+    try {
+      const rawUntil = req.body?.until;
+      const until =
+        rawUntil === null || rawUntil === undefined || rawUntil === ""
+          ? null
+          : String(rawUntil);
+      const powerOff = req.body?.powerOff !== false;
+      res.json(await pod.setAway(until, { powerOff, source: "api" }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/api/schedule/away", async (_req, res, next) => {
+    try {
+      res.json(await pod.setAway(null, { powerOff: false, source: "api" }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/alerts", (req, res, next) => {
+    try {
+      const activeOnly = req.query.active === "1" || req.query.active === "true";
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : 30;
+      res.json(pod.alerts(activeOnly, limit));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/alerts/ack-all", (_req, res, next) => {
+    try {
+      res.json({ acknowledged: pod.ackAllAlerts() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/alerts/:id/ack", (req, res, next) => {
+    try {
+      const id = parsePositiveInt(req.params.id, "alert id");
+      const alert = pod.ackAlert(id);
+      if (!alert) {
+        throw new HttpError(404, "Alert not found");
+      }
+      res.json(alert);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/api/checklist", (req, res, next) => {
     try {
       const date = String(req.query.date || todayLocal());

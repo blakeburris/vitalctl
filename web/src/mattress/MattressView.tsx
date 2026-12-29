@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  Check,
   Clock,
   Flame,
   Pause,
+  Plane,
   Play,
   Plus,
   Power,
@@ -17,6 +20,7 @@ import {
   clampLevel,
   formatLevel,
   levelToF,
+  type PodAlert,
   type PodSide,
   type PodStatus,
   type SchedulePoint,
@@ -76,6 +80,8 @@ export default function MattressView({
   const [previewPreset, setPreviewPreset] = useState<CurvePreset | null>(null);
   const [pendingProfile, setPendingProfile] = useState<"weekday" | "weekend" | null>(null);
   const [logVersion, setLogVersion] = useState(0);
+  const [alerts, setAlerts] = useState<PodAlert[]>([]);
+  const [awayInput, setAwayInput] = useState("");
 
   const draggingRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -95,9 +101,14 @@ export default function MattressView({
   }, [sharedPod, busy]);
 
   async function refresh(syncDraft = false, targetProfile = profile) {
-    const [pod, curve] = await Promise.all([api.podStatus(false), api.schedule()]);
+    const [pod, curve, activeAlerts] = await Promise.all([
+      api.podStatus(false),
+      api.schedule(),
+      api.alerts(true).catch(() => [] as PodAlert[]),
+    ]);
     setStatus(pod);
     setSchedule(curve);
+    setAlerts(activeAlerts);
     setSide(pod.side);
     setLevel(pod.level);
     if (syncDraft || !dirtyRef.current) {
@@ -109,12 +120,17 @@ export default function MattressView({
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.podStatus(false), api.schedule()])
-      .then(([pod, curve]) => {
+    Promise.all([
+      api.podStatus(false),
+      api.schedule(),
+      api.alerts(true).catch(() => [] as PodAlert[]),
+    ])
+      .then(([pod, curve, activeAlerts]) => {
         if (!active) return;
         const initialProfile = curve.currentProfile ?? "weekday";
         setStatus(pod);
         setSchedule(curve);
+        setAlerts(activeAlerts);
         setSide(pod.side);
         setLevel(pod.level);
         setProfile(initialProfile);
@@ -241,6 +257,25 @@ export default function MattressView({
   }
 
   const combinedError = error ?? status?.error ?? null;
+  const awayUntilIso = schedule?.state.awayUntil ?? null;
+  const awayActive = Boolean(awayUntilIso && Date.parse(awayUntilIso) > Date.now());
+  const awayUntilLabel = awayUntilIso
+    ? new Date(awayUntilIso).toLocaleString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : null;
+
+  function presetAwayIso(daysAhead: number, hour = 12): string {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    d.setHours(hour, 0, 0, 0);
+    return d.toISOString();
+  }
+
   const activeStageText = schedule?.activePoint
     ? `${formatClock(schedule.activePoint.time)} · ${formatLevel(schedule.activePoint.level)}${
         schedule.activePoint.label ? ` (${schedule.activePoint.label})` : ""
@@ -251,6 +286,33 @@ export default function MattressView({
 
   return (
     <div className="stack">
+      {alerts.length > 0 ? (
+        <section className="alert-stack" role="alert" aria-label="Active Pod alerts">
+          {alerts.map((alert) => (
+            <div key={alert.id} className="pod-alert-card">
+              <div className="pod-alert-body">
+                <span className="heading-with-icon">
+                  <AlertTriangle {...compactIcon} />
+                  <strong>{alert.title}</strong>
+                </span>
+                <p className="muted">{alert.detail}</p>
+              </div>
+              <button
+                type="button"
+                className="btn compact"
+                disabled={busy}
+                onClick={() =>
+                  run(() => api.ackAlert(alert.id), "Alert acknowledged")
+                }
+              >
+                <Check {...compactIcon} />
+                Acknowledge
+              </button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
       <BedtimeChecklistBridge />
 
       <div className="grid-2">
@@ -468,14 +530,92 @@ export default function MattressView({
             </button>
           </div>
 
-          <div className={`schedule-banner ${schedule?.state.paused ? "paused" : ""}`}>
+          <div className={`schedule-banner ${schedule?.state.paused || awayActive ? "paused" : ""}`}>
             <span className="heading-with-icon">
-              <Clock {...compactIcon} />
-              {schedule?.state.paused
-                ? "Schedule paused — automatic stage changes are suspended."
-                : `Tonight (${schedule?.currentProfile ?? "weekday"} · ${schedule?.state.scheduledSide ?? "solo"}): ${activeStageText}`}
+              {awayActive ? <Plane {...compactIcon} /> : <Clock {...compactIcon} />}
+              {awayActive
+                ? `Away until ${awayUntilLabel} — all scheduled stages blocked.`
+                : schedule?.state.paused
+                  ? "Schedule paused — automatic stage changes are suspended."
+                  : `Tonight (${schedule?.currentProfile ?? "weekday"} · ${schedule?.state.scheduledSide ?? "solo"}): ${activeStageText}`}
             </span>
             {isDirty ? <span className="dirty-pill">Unsaved changes</span> : null}
+          </div>
+
+          <div className="control-section away-panel">
+            <div className="away-head">
+              <p className="field-label">Away mode (blocks all stages)</p>
+              {awayActive ? (
+                <button
+                  type="button"
+                  className="btn compact"
+                  disabled={controlsDisabled}
+                  onClick={() => run(() => api.clearAway(), "Away mode ended")}
+                >
+                  <Play {...compactIcon} />
+                  End away mode
+                </button>
+              ) : null}
+            </div>
+            {!awayActive ? (
+              <div className="away-controls">
+                <button
+                  type="button"
+                  className="btn compact ghost"
+                  disabled={controlsDisabled}
+                  onClick={() =>
+                    run(
+                      () => api.setAway(presetAwayIso(1, 12), true),
+                      "Away mode set until tomorrow 12:00 PM",
+                    )
+                  }
+                >
+                  <Plane {...compactIcon} />
+                  Tomorrow noon
+                </button>
+                <button
+                  type="button"
+                  className="btn compact ghost"
+                  disabled={controlsDisabled}
+                  onClick={() =>
+                    run(
+                      () => api.setAway(presetAwayIso(3, 18), true),
+                      "Away mode set for 3 days",
+                    )
+                  }
+                >
+                  3 days
+                </button>
+                <div className="away-custom">
+                  <input
+                    type="datetime-local"
+                    aria-label="Away until date and time"
+                    value={awayInput}
+                    onChange={(e) => setAwayInput(e.target.value)}
+                    disabled={controlsDisabled}
+                  />
+                  <button
+                    type="button"
+                    className="btn compact"
+                    disabled={controlsDisabled || !awayInput}
+                    onClick={() => {
+                      const ts = Date.parse(awayInput);
+                      if (Number.isNaN(ts)) {
+                        pushToast("Choose a valid date and time", "error");
+                        return;
+                      }
+                      void run(
+                        () => api.setAway(new Date(ts).toISOString(), true),
+                        "Away mode enabled",
+                      );
+                      setAwayInput("");
+                    }}
+                  >
+                    Set away
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="control-section">

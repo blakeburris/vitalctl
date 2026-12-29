@@ -19,6 +19,8 @@ export interface VitalctlConfig {
   eightctlBin: string;
   mcpHttp: boolean;
   corsOrigins: string[];
+  alertDesktop: boolean;
+  alertWebhookUrl: string | null;
   repoRoot: string;
 }
 
@@ -102,6 +104,8 @@ export function loadConfig(overrides: Partial<VitalctlConfig> = {}): VitalctlCon
     eightctlBin: process.env.VITALCTL_EIGHTCTL_BIN || "eightctl",
     mcpHttp: process.env.VITALCTL_MCP_HTTP !== "0",
     corsOrigins,
+    alertDesktop: envFlag("VITALCTL_ALERT_DESKTOP"),
+    alertWebhookUrl: process.env.VITALCTL_ALERT_WEBHOOK_URL?.trim() || null,
     repoRoot,
   };
 

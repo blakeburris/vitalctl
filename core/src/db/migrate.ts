@@ -57,6 +57,30 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    name: "003_away_and_alerts",
+    up: (db) => {
+      if (!hasColumn(db, "schedule_state", "away_until")) {
+        db.exec("ALTER TABLE schedule_state ADD COLUMN away_until TEXT;");
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS pod_alerts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          created_at TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          severity TEXT NOT NULL,
+          side TEXT,
+          dedupe_key TEXT NOT NULL,
+          title TEXT NOT NULL,
+          detail TEXT NOT NULL,
+          acknowledged_at TEXT,
+          resolved_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_pod_alerts_active
+          ON pod_alerts(acknowledged_at, resolved_at, created_at);
+      `);
+    },
+  },
 ];
 
 function backupBeforeMigration(db: HealthDb, firstPendingName: string): string | null {

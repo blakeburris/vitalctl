@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS schedule_state (
   paused INTEGER NOT NULL DEFAULT 0,
   active_side TEXT NOT NULL DEFAULT 'solo',
   scheduled_side TEXT NOT NULL DEFAULT 'solo',
+  away_until TEXT,
   last_applied_at TEXT,
   last_applied_level INTEGER,
   last_applied_profile TEXT,
@@ -157,8 +158,22 @@ CREATE TABLE IF NOT EXISTS pod_action_logs (
   detail TEXT
 );
 
+CREATE TABLE IF NOT EXISTS pod_alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  side TEXT,
+  dedupe_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  acknowledged_at TEXT,
+  resolved_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_sleeps_cycle ON sleeps(cycle_start);
 CREATE INDEX IF NOT EXISTS idx_workouts_start ON workouts(workout_start);
 CREATE INDEX IF NOT EXISTS idx_journal_cycle ON journal_entries(cycle_start);
 CREATE INDEX IF NOT EXISTS idx_completions_date ON checklist_completions(date);
 CREATE INDEX IF NOT EXISTS idx_pod_logs_at ON pod_action_logs(at);
+CREATE INDEX IF NOT EXISTS idx_pod_alerts_active ON pod_alerts(acknowledged_at, resolved_at, created_at);

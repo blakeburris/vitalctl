@@ -4,11 +4,13 @@
   "tooltipStatus": "Pod (%1): %2 · %3",
   "tooltipStale": "vitalctl status is stale or daemon unreachable",
   "tooltipError": "Pod unreachable: %1",
+  "tooltipAlert": "Pod alert: %1",
   "stateCooling": "Cooling",
   "stateHeating": "Heating",
   "stateOn": "On",
   "stateOff": "Off",
   "statePaused": "Paused",
+  "stateAway": "Away",
   "stateStale": "Stale",
   "stateOffline": "Offline",
   "warningStale": "Status is stale — check the vitalctl daemon.",
@@ -41,5 +43,6 @@
   "daemonOffline": "vitalctl daemon offline",
   "requestError": "Request failed (%1)",
   "barOff": "off",
+  "barAway": "away",
   "barStale": "!"
 }

@@ -4,10 +4,13 @@ import { HealthDb } from "./db/client.js";
 import {
   getPoints,
   getScheduleState,
+  isAwayActive,
   profileFor,
   resolveActivePoint,
+  setAwayUntil,
   type ProfileId,
 } from "./db/schedule.js";
+import { logPodAction } from "./log.js";
 import { PodService } from "./pod-service.js";
 
 export interface SchedulerOptions {
@@ -26,6 +29,7 @@ export interface TickResult {
   profile?: ProfileId;
   point?: { time: string; level: number; label?: string | null } | null;
   applied?: boolean;
+  verified?: boolean;
 }
 
 export class CurveScheduler {
@@ -67,12 +71,30 @@ export class CurveScheduler {
 
   async tick(at?: Date): Promise<TickResult> {
     const date = at ?? this.now();
-    const state = getScheduleState(this.db);
+    let state = getScheduleState(this.db);
     const targetSide = state.scheduledSide;
     if (!state.enabled) {
       this.lastTick = { skipped: true, reason: "disabled", side: targetSide };
       return this.lastTick;
     }
+
+    if (state.awayUntil) {
+      if (isAwayActive(state, date)) {
+        this.lastTick = { skipped: true, reason: "away", side: targetSide };
+        return this.lastTick;
+      }
+      // Away window ended — clear away_until and resume normal scheduling.
+      state = setAwayUntil(this.db, null);
+      logPodAction(this.db, {
+        action: "schedule-away-expired",
+        side: targetSide,
+        source: "scheduler",
+        ok: true,
+        detail: "Away window ended; schedule resumed",
+      });
+      this.pod.syncStatusFile();
+    }
+
     if (state.paused) {
       this.lastTick = { skipped: true, reason: "paused", side: targetSide };
       return this.lastTick;
@@ -110,7 +132,14 @@ export class CurveScheduler {
         side: targetSide,
         date,
       });
-      this.lastTick = { skipped: false, side: targetSide, profile, point, applied: true };
+      this.lastTick = {
+        skipped: false,
+        side: targetSide,
+        profile,
+        point,
+        applied: true,
+        verified: true,
+      };
       return this.lastTick;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -120,6 +149,7 @@ export class CurveScheduler {
         profile,
         point,
         applied: false,
+        verified: false,
         reason: detail,
       };
       return this.lastTick;

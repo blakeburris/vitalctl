@@ -1,17 +1,28 @@
 import type { PodSide, VitalctlConfig } from "./config.js";
 import { assertSide, boundLevel, clampLevel, type PodAdapter, type PodStatus } from "./adapters/types.js";
+import {
+  acknowledgeAlert,
+  acknowledgeAllAlerts,
+  listAlerts,
+  raiseAlert,
+  resolveAlerts,
+  type AlertDispatchHooks,
+  type PodAlert,
+} from "./alerts.js";
 import type { HealthDb } from "./db/client.js";
 import {
   applyWinterWarmup,
   getPoints,
   getSchedule,
   getScheduleState,
+  isAwayActive,
   markApplied,
   profileFor,
   replaceProfilePoints,
   resolveActivePoint,
   resolveNextPoint,
   setActiveSide,
+  setAwayUntil,
   setPaused,
   setScheduledSide,
   type ProfileId,
@@ -22,11 +33,13 @@ import { logPodAction, recentPodLogs } from "./log.js";
 import { writeStatusAtomic, type StatusFile } from "./status.js";
 
 const STATUS_CACHE_TTL_MS = 25_000;
+const STAGE_VERIFY_TOLERANCE = 1;
 
 export interface PodServiceDeps {
   config: VitalctlConfig;
   db: HealthDb;
   adapter: PodAdapter;
+  alertHooks?: AlertDispatchHooks;
 }
 
 export interface ScheduledStageRequest {
@@ -71,6 +84,7 @@ export class PodService {
     const side = assertSide(sideOverride ?? activeSide);
     try {
       const status = await this.deps.adapter.status(side);
+      resolveAlerts(this.deps.db, { kind: "pod-unreachable", side });
       if (side === activeSide) {
         this.persistPod(status);
         this.lastStatus = status;
@@ -80,6 +94,19 @@ export class PodService {
       return status;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      raiseAlert(
+        this.deps.db,
+        {
+          kind: "pod-unreachable",
+          severity: "error",
+          side,
+          dedupeKey: `pod-unreachable:${side}`,
+          title: `Pod unreachable (${side})`,
+          detail: message,
+        },
+        this.deps.config,
+        this.deps.alertHooks,
+      );
       const fallback = this.cachedStatus(message, side);
       if (side === activeSide) {
         this.lastStatus = fallback;
@@ -91,42 +118,44 @@ export class PodService {
   }
 
   setPower(on: boolean, side?: string, source = "api"): Promise<PodStatus> {
-    return this.serialize(async () => {
-      const scheduleState = getScheduleState(this.deps.db);
-      const useSide = assertSide(side ?? scheduleState.activeSide);
-      try {
-        const status = on
-          ? await this.deps.adapter.powerOn(useSide)
-          : await this.deps.adapter.powerOff(useSide);
-        this.recordStatusForCommand(status, useSide, scheduleState.activeSide);
-        if (!on && useSide === scheduleState.scheduledSide) {
-          // Suppress re-applying the currently active overnight stage after manual Power Off on the scheduled side.
-          const now = new Date();
-          const profile = profileFor(now);
-          const active = resolveActivePoint(getPoints(this.deps.db, profile), now);
-          if (active) {
-            markApplied(this.deps.db, profile, active.time, active.level, now.toISOString());
-          }
+    return this.serialize(() => this.setPowerUnlocked(on, side, source));
+  }
+
+  private async setPowerUnlocked(on: boolean, side?: string, source = "api"): Promise<PodStatus> {
+    const scheduleState = getScheduleState(this.deps.db);
+    const useSide = assertSide(side ?? scheduleState.activeSide);
+    try {
+      const status = on
+        ? await this.deps.adapter.powerOn(useSide)
+        : await this.deps.adapter.powerOff(useSide);
+      this.recordStatusForCommand(status, useSide, scheduleState.activeSide);
+      if (!on && useSide === scheduleState.scheduledSide) {
+        // Suppress re-applying the currently active overnight stage after manual Power Off on the scheduled side.
+        const now = new Date();
+        const profile = profileFor(now);
+        const active = resolveActivePoint(getPoints(this.deps.db, profile), now);
+        if (active) {
+          markApplied(this.deps.db, profile, active.time, active.level, now.toISOString());
         }
-        logPodAction(this.deps.db, {
-          action: on ? "on" : "off",
-          side: useSide,
-          source,
-          ok: true,
-        });
-        return status;
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        logPodAction(this.deps.db, {
-          action: on ? "on" : "off",
-          side: useSide,
-          source,
-          ok: false,
-          detail,
-        });
-        throw error;
       }
-    });
+      logPodAction(this.deps.db, {
+        action: on ? "on" : "off",
+        side: useSide,
+        source,
+        ok: true,
+      });
+      return status;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      logPodAction(this.deps.db, {
+        action: on ? "on" : "off",
+        side: useSide,
+        source,
+        ok: false,
+        detail,
+      });
+      throw error;
+    }
   }
 
   setTemp(level: number, side?: string, source = "api"): Promise<PodStatus> {
@@ -167,29 +196,87 @@ export class PodService {
       const scheduleState = getScheduleState(this.deps.db);
       const useSide = assertSide(req.side);
       const next = clampLevel(req.point.level);
+      const stageTag = `${req.profile} ${req.point.time} ${req.point.label ?? ""}`.trim();
+      const dedupeKey = `stage:${useSide}:${req.profile}:${req.point.time}`;
       try {
-        const status = await this.deps.adapter.setTemp(next, useSide);
+        await this.deps.adapter.setTemp(next, useSide);
+        const confirmed = await this.deps.adapter.status(useSide);
+        const levelDiff = Math.abs(confirmed.level - next);
+        const verified =
+          !confirmed.error && confirmed.powered && levelDiff <= STAGE_VERIFY_TOLERANCE;
+
+        if (!verified) {
+          const mismatch = confirmed.error
+            ? `Pod reported error during post-stage verification: ${confirmed.error}`
+            : `Expected powered=true level=${next}, confirmed powered=${confirmed.powered} level=${confirmed.level}`;
+          logPodAction(this.deps.db, {
+            action: "schedule-temp",
+            side: useSide,
+            level: next,
+            source: "scheduler",
+            ok: false,
+            detail: `${stageTag} — verification failed: ${mismatch}`,
+          });
+          raiseAlert(
+            this.deps.db,
+            {
+              kind: "stage-verify-failed",
+              severity: "error",
+              side: useSide,
+              dedupeKey,
+              title: `Overnight stage did not stick (${useSide})`,
+              detail: `${stageTag}: ${mismatch}`,
+              at: req.date,
+            },
+            this.deps.config,
+            this.deps.alertHooks,
+          );
+          this.recordStatusForCommand(confirmed, useSide, scheduleState.activeSide, req.date);
+          throw new Error(mismatch);
+        }
+
         markApplied(this.deps.db, req.profile, req.point.time, next, req.date.toISOString());
-        this.recordStatusForCommand(status, useSide, scheduleState.activeSide, req.date);
+        resolveAlerts(this.deps.db, { kind: "stage-verify-failed", side: useSide }, req.date);
+        resolveAlerts(this.deps.db, { kind: "stage-command-failed", side: useSide }, req.date);
+        resolveAlerts(this.deps.db, { kind: "pod-unreachable", side: useSide }, req.date);
+        this.recordStatusForCommand(confirmed, useSide, scheduleState.activeSide, req.date);
         logPodAction(this.deps.db, {
           action: "schedule-temp",
           side: useSide,
           level: next,
           source: "scheduler",
           ok: true,
-          detail: `${req.profile} ${req.point.time} ${req.point.label ?? ""}`.trim(),
+          detail: `${stageTag} [verified]`,
         });
-        return status;
+        return confirmed;
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        logPodAction(this.deps.db, {
-          action: "schedule-temp",
-          side: useSide,
-          level: next,
-          source: "scheduler",
-          ok: false,
-          detail,
-        });
+        const alreadyMismatch = /Expected powered=true|post-stage verification/.test(detail);
+        if (!alreadyMismatch) {
+          logPodAction(this.deps.db, {
+            action: "schedule-temp",
+            side: useSide,
+            level: next,
+            source: "scheduler",
+            ok: false,
+            detail: `${stageTag} — ${detail}`,
+          });
+          raiseAlert(
+            this.deps.db,
+            {
+              kind: "stage-command-failed",
+              severity: "error",
+              side: useSide,
+              dedupeKey,
+              title: `Overnight stage failed (${useSide})`,
+              detail: `${stageTag}: ${detail}`,
+              at: req.date,
+            },
+            this.deps.config,
+            this.deps.alertHooks,
+          );
+          this.syncStatusFile();
+        }
         throw error;
       }
     });
@@ -228,6 +315,48 @@ export class PodService {
     });
     this.syncStatusFile();
     return state;
+  }
+
+  setAway(
+    until: string | null,
+    options: { powerOff?: boolean; source?: string } = {},
+  ): Promise<ReturnType<typeof getScheduleState>> {
+    const source = options.source ?? "api";
+    return this.serialize(async () => {
+      const state = setAwayUntil(this.deps.db, until);
+      logPodAction(this.deps.db, {
+        action: state.awayUntil ? "schedule-away" : "schedule-away-clear",
+        side: state.scheduledSide,
+        source,
+        ok: true,
+        detail: state.awayUntil ? `Until ${state.awayUntil}` : "Away mode cleared",
+      });
+      if (state.awayUntil && options.powerOff !== false) {
+        try {
+          await this.setPowerUnlocked(false, state.scheduledSide, source);
+        } catch {
+          // Keep away mode saved even if the Pod is temporarily unreachable.
+        }
+      }
+      this.syncStatusFile();
+      return getScheduleState(this.deps.db);
+    });
+  }
+
+  alerts(activeOnly = false, limit = 30): PodAlert[] {
+    return listAlerts(this.deps.db, { activeOnly, limit });
+  }
+
+  ackAlert(id: number): PodAlert | null {
+    const updated = acknowledgeAlert(this.deps.db, id);
+    this.syncStatusFile();
+    return updated;
+  }
+
+  ackAllAlerts(): number {
+    const count = acknowledgeAllAlerts(this.deps.db);
+    this.syncStatusFile();
+    return count;
   }
 
   syncStatusFile(): void {
@@ -305,6 +434,8 @@ export class PodService {
       .filter((item) => !item.completed)
       .slice(0, 6)
       .map((item) => ({ id: item.id, name: item.name.slice(0, 80) }));
+    const activeAlerts = listAlerts(this.deps.db, { activeOnly: true, limit: 1 });
+    const latestAlert = activeAlerts[0] ?? null;
 
     return {
       updatedAt: at.toISOString(),
@@ -318,6 +449,15 @@ export class PodService {
       currentTempF: status?.currentTempF ?? null,
       scheduleEnabled: schedule.enabled,
       schedulePaused: schedule.paused,
+      awayUntil: isAwayActive(schedule, at) ? schedule.awayUntil : null,
+      activeAlert: latestAlert
+        ? {
+            id: latestAlert.id,
+            severity: latestAlert.severity,
+            title: latestAlert.title,
+            detail: latestAlert.detail,
+          }
+        : null,
       profile,
       activePoint: point,
       nextPoint,

@@ -18,6 +18,7 @@ export interface ScheduleState {
   paused: boolean;
   activeSide: "left" | "right" | "solo";
   scheduledSide: "left" | "right" | "solo";
+  awayUntil: string | null;
   lastAppliedAt: string | null;
   lastAppliedLevel: number | null;
   lastAppliedProfile: string | null;
@@ -45,6 +46,7 @@ export function getScheduleState(db: HealthDb): ScheduleState {
     paused: number;
     active_side: string;
     scheduled_side?: string | null;
+    away_until?: string | null;
     last_applied_at: string | null;
     last_applied_level: number | null;
     last_applied_profile: string | null;
@@ -58,6 +60,7 @@ export function getScheduleState(db: HealthDb): ScheduleState {
     paused: Boolean(row?.paused ?? 0),
     activeSide,
     scheduledSide,
+    awayUntil: row?.away_until ?? null,
     lastAppliedAt: row?.last_applied_at ?? null,
     lastAppliedLevel: row?.last_applied_level ?? null,
     lastAppliedProfile: row?.last_applied_profile ?? null,
@@ -97,6 +100,30 @@ export function setScheduledSide(
 ): ScheduleState {
   db.run("UPDATE schedule_state SET scheduled_side = ? WHERE id = 1", [side]);
   return getScheduleState(db);
+}
+
+export function setAwayUntil(db: HealthDb, until: string | null): ScheduleState {
+  if (until === null || until === "") {
+    db.run("UPDATE schedule_state SET away_until = NULL WHERE id = 1");
+    return getScheduleState(db);
+  }
+  const ts = Date.parse(until);
+  if (Number.isNaN(ts)) {
+    throw new Error("awayUntil must be a valid ISO timestamp");
+  }
+  const normalized = new Date(ts).toISOString();
+  db.run("UPDATE schedule_state SET away_until = ? WHERE id = 1", [normalized]);
+  return getScheduleState(db);
+}
+
+export function isAwayActive(
+  state: Pick<ScheduleState, "awayUntil">,
+  at: Date = new Date(),
+): boolean {
+  if (!state.awayUntil) return false;
+  const untilTs = Date.parse(state.awayUntil);
+  if (Number.isNaN(untilTs)) return false;
+  return at.getTime() < untilTs;
 }
 
 export function replaceProfilePoints(
