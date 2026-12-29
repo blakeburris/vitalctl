@@ -15,6 +15,8 @@ BarWidget {
   property int level: 0
   property string side: "solo"
   property bool schedulePaused: false
+  property string awayUntilIso: ""
+  property string activeAlertTitle: ""
   property string activeProfile: "weekday"
   property var activePoint: null
   property var nextPoint: null
@@ -32,12 +34,18 @@ BarWidget {
     return "http://" + host + ":" + port
   }
 
+  readonly property bool awayActive: {
+    if (!awayUntilIso) return false
+    var ts = Date.parse(awayUntilIso)
+    return !isNaN(ts) && ts > Date.now()
+  }
+
   readonly property string thermalKind: {
-    if (statusError !== "" || statusStale) return "warn"
-    if (!powered) return schedulePaused ? "paused" : "off"
+    if (statusError !== "" || statusStale || activeAlertTitle !== "") return "warn"
+    if (!powered) return (schedulePaused || awayActive) ? "paused" : "off"
     if (level <= -8) return "cool"
     if (level >= 8) return "warm"
-    return schedulePaused ? "paused" : "neutral"
+    return (schedulePaused || awayActive) ? "paused" : "neutral"
   }
 
   readonly property color pillTint: {
@@ -105,6 +113,10 @@ BarWidget {
       var nextSide = String(data.side || "solo")
       root.side = (nextSide === "left" || nextSide === "right" || nextSide === "solo") ? nextSide : "solo"
       root.schedulePaused = data.schedulePaused === true
+      root.awayUntilIso = sanitizeText(data.awayUntil || "", 40)
+      root.activeAlertTitle = (data.activeAlert && typeof data.activeAlert === "object")
+        ? sanitizeText(data.activeAlert.title || "", 120)
+        : ""
       root.activeProfile = sanitizeText(data.profile || "weekday", 24)
       root.updatedAtIso = sanitizeText(data.updatedAt || "", 40)
       root.statusError = data.error ? sanitizeText(data.error, 140) : ""
@@ -223,20 +235,23 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     labelText: {
-      if (root.statusError !== "" || root.statusStale) return strings.t("barStale")
-      if (!root.powered) return strings.t("barOff")
+      if (root.statusError !== "" || root.statusStale || root.activeAlertTitle !== "") return strings.t("barStale")
+      if (!root.powered) return root.awayActive ? strings.t("barAway") : strings.t("barOff")
       var tempRounded = Math.round(root.levelToF(root.level))
       return root.formatLevel(root.level) + " · " + tempRounded + "°"
     }
     tooltipText: {
       if (root.statusError !== "") return strings.t("tooltipError").arg(root.statusError)
+      if (root.activeAlertTitle !== "") return strings.t("tooltipAlert").arg(root.activeAlertTitle)
       if (root.statusStale) return strings.t("tooltipStale")
       var statusWord = root.powered
         ? (root.formatLevel(root.level) + " (" + root.levelToF(root.level) + "°F)")
-        : strings.t("stateOff")
-      var detail = root.schedulePaused
-        ? strings.t("statePaused")
-        : (root.nextPoint ? strings.t("scheduleNext").arg(root.nextPoint.time).arg(root.formatLevel(root.nextPoint.level)) : root.activeProfile)
+        : (root.awayActive ? strings.t("stateAway") : strings.t("stateOff"))
+      var detail = root.awayActive
+        ? strings.t("stateAway")
+        : root.schedulePaused
+          ? strings.t("statePaused")
+          : (root.nextPoint ? strings.t("scheduleNext").arg(root.nextPoint.time).arg(root.formatLevel(root.nextPoint.level)) : root.activeProfile)
       return strings.t("tooltipStatus").arg(root.side).arg(statusWord).arg(detail)
     }
     active: root.thermalKind !== "off" && root.thermalKind !== "neutral"

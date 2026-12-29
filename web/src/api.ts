@@ -30,6 +30,20 @@ export interface ScheduleState {
   paused: boolean;
   activeSide: PodSide;
   scheduledSide: PodSide;
+  awayUntil?: string | null;
+}
+
+export interface PodAlert {
+  id: number;
+  createdAt: string;
+  kind: string;
+  severity: "info" | "warn" | "error";
+  side: string | null;
+  dedupeKey: string;
+  title: string;
+  detail: string;
+  acknowledgedAt: string | null;
+  resolvedAt: string | null;
 }
 
 export interface ScheduleSnapshot {
@@ -252,6 +266,16 @@ export const api = {
     }),
   pauseSchedule: () => request<ScheduleState>("/api/schedule/pause", { method: "POST" }),
   resumeSchedule: () => request<ScheduleState>("/api/schedule/resume", { method: "POST" }),
+  setAway: (until: string | null, powerOff = true) =>
+    request<ScheduleState>("/api/schedule/away", {
+      method: "POST",
+      body: JSON.stringify({ until, powerOff }),
+    }),
+  clearAway: () => request<ScheduleState>("/api/schedule/away", { method: "DELETE" }),
+  alerts: (activeOnly = true, signal?: AbortSignal) =>
+    request<PodAlert[]>(`/api/alerts?active=${activeOnly ? "1" : "0"}`, { signal }),
+  ackAlert: (id: number) => request<PodAlert>(`/api/alerts/${id}/ack`, { method: "POST" }),
+  ackAllAlerts: () => request<{ acknowledged: number }>("/api/alerts/ack-all", { method: "POST" }),
   checklist: (date: string, includeArchived = false, signal?: AbortSignal) =>
     request<ChecklistResponse>(
       `/api/checklist?date=${encodeURIComponent(date)}${includeArchived ? "&archived=1" : ""}`,

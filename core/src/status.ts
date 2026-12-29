@@ -35,6 +35,8 @@ export interface StatusFile {
   currentTempF: number | null;
   scheduleEnabled: boolean;
   schedulePaused: boolean;
+  awayUntil?: string | null;
+  activeAlert?: { id: number; severity: string; title: string; detail: string } | null;
   profile: string;
   activePoint: StatusPoint | null;
   nextPoint?: StatusPoint | null;
