@@ -2,8 +2,10 @@ import type { PodSide, VitalctlConfig } from "./config.js";
 import type { PodAdapter } from "./adapters/types.js";
 import { HealthDb } from "./db/client.js";
 import {
+  activeScheduledSides,
   getPoints,
   getScheduleState,
+  getZoneState,
   isAwayActive,
   profileFor,
   resolveActivePoint,
@@ -22,6 +24,16 @@ export interface SchedulerOptions {
   now?: () => Date;
 }
 
+export interface ZoneTickResult {
+  skipped: boolean;
+  reason?: string;
+  side: PodSide;
+  profile?: ProfileId;
+  point?: { time: string; level: number; label?: string | null } | null;
+  applied?: boolean;
+  verified?: boolean;
+}
+
 export interface TickResult {
   skipped: boolean;
   reason?: string;
@@ -30,6 +42,7 @@ export interface TickResult {
   point?: { time: string; level: number; label?: string | null } | null;
   applied?: boolean;
   verified?: boolean;
+  zones?: Partial<Record<PodSide, ZoneTickResult>>;
 }
 
 export class CurveScheduler {
@@ -71,23 +84,45 @@ export class CurveScheduler {
 
   async tick(at?: Date): Promise<TickResult> {
     const date = at ?? this.now();
-    let state = getScheduleState(this.db);
-    const targetSide = state.scheduledSide;
-    if (!state.enabled) {
-      this.lastTick = { skipped: true, reason: "disabled", side: targetSide };
-      return this.lastTick;
+    const state = getScheduleState(this.db);
+    const sides = activeScheduledSides(state);
+    const results: Partial<Record<PodSide, ZoneTickResult>> = {};
+
+    for (const side of sides) {
+      results[side] = await this.tickZone(side, date);
     }
 
-    if (state.awayUntil) {
-      if (isAwayActive(state, date)) {
-        this.lastTick = { skipped: true, reason: "away", side: targetSide };
-        return this.lastTick;
+    const ordered = sides.map((side) => results[side]!);
+    const appliedOne = ordered.find((r) => r.applied);
+    const failedOne = ordered.find((r) => !r.skipped && r.applied === false);
+    const summarySource =
+      appliedOne ??
+      failedOne ??
+      results[state.scheduledSide] ??
+      ordered[0];
+
+    this.lastTick = {
+      ...summarySource,
+      zones: results,
+    };
+    return this.lastTick;
+  }
+
+  private async tickZone(side: PodSide, date: Date): Promise<ZoneTickResult> {
+    let zone = getZoneState(this.db, side);
+    if (!zone.enabled) {
+      return { skipped: true, reason: "disabled", side };
+    }
+
+    if (zone.awayUntil) {
+      if (isAwayActive(zone, date)) {
+        return { skipped: true, reason: "away", side };
       }
-      // Away window ended — clear away_until and resume normal scheduling.
-      state = setAwayUntil(this.db, null);
+      setAwayUntil(this.db, null, side);
+      zone = getZoneState(this.db, side);
       logPodAction(this.db, {
         action: "schedule-away-expired",
-        side: targetSide,
+        side,
         source: "scheduler",
         ok: true,
         detail: "Away window ended; schedule resumed",
@@ -95,64 +130,59 @@ export class CurveScheduler {
       this.pod.syncStatusFile();
     }
 
-    if (state.paused) {
-      this.lastTick = { skipped: true, reason: "paused", side: targetSide };
-      return this.lastTick;
+    if (zone.paused) {
+      return { skipped: true, reason: "paused", side };
     }
 
     const profile = profileFor(date);
-    const points = getPoints(this.db, profile);
+    const points = getPoints(this.db, profile, side);
     const point = resolveActivePoint(points, date);
     if (!point) {
-      this.lastTick = { skipped: true, reason: "no-points", side: targetSide, profile };
-      return this.lastTick;
+      return { skipped: true, reason: "no-points", side, profile };
     }
 
     const already =
-      state.lastAppliedProfile === profile &&
-      state.lastAppliedPoint === point.time &&
-      state.lastAppliedLevel === point.level &&
-      recentlyApplied(state.lastAppliedAt, date);
+      zone.lastAppliedProfile === profile &&
+      zone.lastAppliedPoint === point.time &&
+      zone.lastAppliedLevel === point.level &&
+      recentlyApplied(zone.lastAppliedAt, date);
 
     if (already) {
-      this.lastTick = {
+      return {
         skipped: true,
         reason: "already-applied",
-        side: targetSide,
+        side,
         profile,
         point,
       };
-      return this.lastTick;
     }
 
     try {
       await this.pod.applyScheduledStage({
         profile,
         point,
-        side: targetSide,
+        side,
         date,
       });
-      this.lastTick = {
+      return {
         skipped: false,
-        side: targetSide,
+        side,
         profile,
         point,
         applied: true,
         verified: true,
       };
-      return this.lastTick;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      this.lastTick = {
+      return {
         skipped: false,
-        side: targetSide,
+        side,
         profile,
         point,
         applied: false,
         verified: false,
         reason: detail,
       };
-      return this.lastTick;
     }
   }
 }

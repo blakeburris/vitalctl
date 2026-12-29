@@ -11,21 +11,28 @@ import {
 } from "./alerts.js";
 import type { HealthDb } from "./db/client.js";
 import {
+  activeScheduledSides,
   applyWinterWarmup,
+  assertMode,
   getPoints,
   getSchedule,
   getScheduleState,
+  getZoneState,
   isAwayActive,
   markApplied,
   profileFor,
   replaceProfilePoints,
   resolveActivePoint,
+  resolveDefaultScheduleSide,
   resolveNextPoint,
   setActiveSide,
   setAwayUntil,
+  setEnabled,
   setPaused,
   setScheduledSide,
+  setScheduleMode,
   type ProfileId,
+  type ScheduleMode,
 } from "./db/schedule.js";
 import { getDayChecklist, todayLocal } from "./db/checklist.js";
 import { getSleepSummary } from "./db/whoop-query.js";
@@ -129,13 +136,13 @@ export class PodService {
         ? await this.deps.adapter.powerOn(useSide)
         : await this.deps.adapter.powerOff(useSide);
       this.recordStatusForCommand(status, useSide, scheduleState.activeSide);
-      if (!on && useSide === scheduleState.scheduledSide) {
-        // Suppress re-applying the currently active overnight stage after manual Power Off on the scheduled side.
+      if (!on && activeScheduledSides(scheduleState).includes(useSide)) {
+        // Suppress re-applying the currently active overnight stage ONLY for the side that was manually powered off.
         const now = new Date();
         const profile = profileFor(now);
-        const active = resolveActivePoint(getPoints(this.deps.db, profile), now);
+        const active = resolveActivePoint(getPoints(this.deps.db, profile, useSide), now);
         if (active) {
-          markApplied(this.deps.db, profile, active.time, active.level, now.toISOString());
+          markApplied(this.deps.db, profile, active.time, active.level, now.toISOString(), useSide);
         }
       }
       logPodAction(this.deps.db, {
@@ -235,7 +242,14 @@ export class PodService {
           throw new Error(mismatch);
         }
 
-        markApplied(this.deps.db, req.profile, req.point.time, next, req.date.toISOString());
+        markApplied(
+          this.deps.db,
+          req.profile,
+          req.point.time,
+          next,
+          req.date.toISOString(),
+          useSide,
+        );
         resolveAlerts(this.deps.db, { kind: "stage-verify-failed", side: useSide }, req.date);
         resolveAlerts(this.deps.db, { kind: "stage-command-failed", side: useSide }, req.date);
         resolveAlerts(this.deps.db, { kind: "pod-unreachable", side: useSide }, req.date);
@@ -304,6 +318,19 @@ export class PodService {
     return state;
   }
 
+  setMode(mode: string, source = "api") {
+    const valid: ScheduleMode = assertMode(mode);
+    const state = setScheduleMode(this.deps.db, valid);
+    logPodAction(this.deps.db, {
+      action: "schedule-mode",
+      source,
+      ok: true,
+      detail: `Mode set to ${valid}`,
+    });
+    this.syncStatusFile();
+    return state;
+  }
+
   setScheduledSide(side: string, source = "api") {
     const valid = assertSide(side);
     const state = setScheduledSide(this.deps.db, valid);
@@ -317,25 +344,54 @@ export class PodService {
     return state;
   }
 
+  updateZone(
+    side: string,
+    patch: { enabled?: boolean; paused?: boolean },
+    source = "api",
+  ) {
+    const valid = assertSide(side);
+    if (typeof patch.enabled === "boolean") {
+      setEnabled(this.deps.db, patch.enabled, valid);
+    }
+    if (typeof patch.paused === "boolean") {
+      setPaused(this.deps.db, patch.paused, valid);
+    }
+    logPodAction(this.deps.db, {
+      action: "schedule-zone",
+      side: valid,
+      source,
+      ok: true,
+      detail: JSON.stringify(patch),
+    });
+    this.syncStatusFile();
+    return getScheduleState(this.deps.db);
+  }
+
   setAway(
     until: string | null,
-    options: { powerOff?: boolean; source?: string } = {},
+    options: { powerOff?: boolean; source?: string; side?: PodSide | "all" } = {},
   ): Promise<ReturnType<typeof getScheduleState>> {
     const source = options.source ?? "api";
     return this.serialize(async () => {
-      const state = setAwayUntil(this.deps.db, until);
-      logPodAction(this.deps.db, {
-        action: state.awayUntil ? "schedule-away" : "schedule-away-clear",
-        side: state.scheduledSide,
-        source,
-        ok: true,
-        detail: state.awayUntil ? `Until ${state.awayUntil}` : "Away mode cleared",
-      });
-      if (state.awayUntil && options.powerOff !== false) {
-        try {
-          await this.setPowerUnlocked(false, state.scheduledSide, source);
-        } catch {
-          // Keep away mode saved even if the Pod is temporarily unreachable.
+      const target = options.side ?? resolveDefaultScheduleSide(this.deps.db);
+      const state = setAwayUntil(this.deps.db, until, target);
+      const affectedSides: PodSide[] =
+        target === "all" ? activeScheduledSides(state) : [assertSide(target)];
+      for (const s of affectedSides) {
+        const z = getZoneState(this.deps.db, s);
+        logPodAction(this.deps.db, {
+          action: z.awayUntil ? "schedule-away" : "schedule-away-clear",
+          side: s,
+          source,
+          ok: true,
+          detail: z.awayUntil ? `Until ${z.awayUntil}` : "Away mode cleared",
+        });
+        if (z.awayUntil && options.powerOff !== false) {
+          try {
+            await this.setPowerUnlocked(false, s, source);
+          } catch {
+            // Keep away mode saved even if the Pod is temporarily unreachable.
+          }
         }
       }
       this.syncStatusFile();
@@ -363,10 +419,12 @@ export class PodService {
     this.writeStatus(this.lastStatus ?? this.cachedStatus());
   }
 
-  pauseSchedule(paused: boolean, source = "api") {
-    const state = setPaused(this.deps.db, paused);
+  pauseSchedule(paused: boolean, source = "api", side?: string) {
+    const target = side ? assertSide(side) : resolveDefaultScheduleSide(this.deps.db);
+    const state = setPaused(this.deps.db, paused, target);
     logPodAction(this.deps.db, {
       action: paused ? "schedule-pause" : "schedule-resume",
+      side: target,
       source,
       ok: true,
     });
@@ -374,38 +432,57 @@ export class PodService {
     return state;
   }
 
-  toggleSchedule(source = "api") {
-    const state = getScheduleState(this.deps.db);
-    return this.pauseSchedule(!state.paused, source);
+  toggleSchedule(source = "api", side?: string) {
+    const target = side ? assertSide(side) : resolveDefaultScheduleSide(this.deps.db);
+    const zone = getZoneState(this.deps.db, target);
+    return this.pauseSchedule(!zone.paused, source, target);
   }
 
-  getSchedule() {
+  getSchedule(side?: string) {
     const now = new Date();
     const profile = profileFor(now);
-    const schedule = getSchedule(this.deps.db);
+    const schedule = getSchedule(this.deps.db, side);
     const activePoint = resolveActivePoint(schedule.profiles[profile], now);
     const nextPoint = resolveNextPoint(schedule.profiles[profile], now);
+    const zonePreviews = {
+      solo: {
+        activePoint: resolveActivePoint(schedule.allProfiles.solo[profile], now),
+        nextPoint: resolveNextPoint(schedule.allProfiles.solo[profile], now),
+      },
+      left: {
+        activePoint: resolveActivePoint(schedule.allProfiles.left[profile], now),
+        nextPoint: resolveNextPoint(schedule.allProfiles.left[profile], now),
+      },
+      right: {
+        activePoint: resolveActivePoint(schedule.allProfiles.right[profile], now),
+        nextPoint: resolveNextPoint(schedule.allProfiles.right[profile], now),
+      },
+    };
     return {
       ...schedule,
       currentProfile: profile,
       activePoint,
       nextPoint,
+      zonePreviews,
     };
   }
 
   updateProfile(
     profileId: ProfileId,
     points: Array<{ time: string; level: number; label?: string | null }>,
+    side?: string,
   ) {
-    replaceProfilePoints(this.deps.db, profileId, points);
+    const target = side ? assertSide(side) : resolveDefaultScheduleSide(this.deps.db);
+    replaceProfilePoints(this.deps.db, profileId, points, target);
     this.syncStatusFile();
-    return this.getSchedule();
+    return this.getSchedule(target);
   }
 
-  winterWarmup() {
-    applyWinterWarmup(this.deps.db);
+  winterWarmup(side?: string) {
+    const target = side ? assertSide(side) : resolveDefaultScheduleSide(this.deps.db);
+    applyWinterWarmup(this.deps.db, target);
     this.syncStatusFile();
-    return this.getSchedule();
+    return this.getSchedule(target);
   }
 
   logs(limit = 50) {
@@ -415,8 +492,16 @@ export class PodService {
 
   snapshotStatus(status?: PodStatus, at = new Date()): StatusFile {
     const schedule = getScheduleState(this.deps.db);
+    const viewSide = (status?.side ?? schedule.activeSide) as PodSide;
+    const zoneKey: PodSide =
+      schedule.mode === "solo"
+        ? "solo"
+        : viewSide === "left" || viewSide === "right"
+          ? viewSide
+          : schedule.scheduledSide;
+    const zone = schedule.zones[zoneKey];
     const profile = profileFor(at);
-    const points = getPoints(this.deps.db, profile);
+    const points = getPoints(this.deps.db, profile, zoneKey);
     const point = resolveActivePoint(points, at);
     const nextPoint = resolveNextPoint(points, at);
     const cached = this.deps.db.get<{
@@ -443,13 +528,14 @@ export class PodService {
       demo: this.deps.config.demo,
       powered: status?.powered ?? Boolean(cached?.powered),
       side: status?.side ?? cached?.side ?? schedule.activeSide,
+      scheduleMode: schedule.mode,
       scheduledSide: schedule.scheduledSide,
       level,
       targetLevel: status?.targetLevel ?? level,
       currentTempF: status?.currentTempF ?? null,
-      scheduleEnabled: schedule.enabled,
-      schedulePaused: schedule.paused,
-      awayUntil: isAwayActive(schedule, at) ? schedule.awayUntil : null,
+      scheduleEnabled: zone.enabled,
+      schedulePaused: zone.paused,
+      awayUntil: isAwayActive(zone, at) ? zone.awayUntil : null,
       activeAlert: latestAlert
         ? {
             id: latestAlert.id,

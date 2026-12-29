@@ -1,11 +1,14 @@
+import type { PodSide } from "../config.js";
 import { HealthDb } from "./client.js";
-import { clampLevel } from "../adapters/types.js";
+import { assertSide, clampLevel } from "../adapters/types.js";
 import { winterWarmupPreset } from "./migrate.js";
 
 export type ProfileId = "weekday" | "weekend";
+export type ScheduleMode = "solo" | "dual";
 
 export interface SchedulePoint {
   id: number;
+  side: PodSide;
   profile_id: string;
   time: string;
   level: number;
@@ -13,11 +16,10 @@ export interface SchedulePoint {
   sort_order: number;
 }
 
-export interface ScheduleState {
+export interface ZoneScheduleState {
+  side: PodSide;
   enabled: boolean;
   paused: boolean;
-  activeSide: "left" | "right" | "solo";
-  scheduledSide: "left" | "right" | "solo";
   awayUntil: string | null;
   lastAppliedAt: string | null;
   lastAppliedLevel: number | null;
@@ -25,23 +27,73 @@ export interface ScheduleState {
   lastAppliedPoint: string | null;
 }
 
-export interface ScheduleSnapshot {
-  state: ScheduleState;
-  profiles: Record<ProfileId, SchedulePoint[]>;
+export interface ScheduleState {
+  mode: ScheduleMode;
+  enabled: boolean;
+  paused: boolean;
+  activeSide: PodSide;
+  scheduledSide: PodSide;
+  awayUntil: string | null;
+  lastAppliedAt: string | null;
+  lastAppliedLevel: number | null;
+  lastAppliedProfile: string | null;
+  lastAppliedPoint: string | null;
+  zones: Record<PodSide, ZoneScheduleState>;
 }
 
-export function getSchedule(db: HealthDb): ScheduleSnapshot {
+export interface ScheduleSnapshot {
+  state: ScheduleState;
+  mode: ScheduleMode;
+  side: PodSide;
+  zone: ZoneScheduleState;
+  zones: Record<PodSide, ZoneScheduleState>;
+  profiles: Record<ProfileId, SchedulePoint[]>;
+  allProfiles: Record<PodSide, Record<ProfileId, SchedulePoint[]>>;
+}
+
+const ALL_SIDES: PodSide[] = ["solo", "left", "right"];
+
+export function assertMode(raw: string): ScheduleMode {
+  if (raw === "solo" || raw === "dual") return raw;
+  throw new Error("Schedule mode must be solo or dual");
+}
+
+export function getZoneState(db: HealthDb, side: PodSide): ZoneScheduleState {
+  const valid = assertSide(side);
+  const row = db.get<{
+    side: string;
+    enabled: number;
+    paused: number;
+    away_until: string | null;
+    last_applied_at: string | null;
+    last_applied_level: number | null;
+    last_applied_profile: string | null;
+    last_applied_point: string | null;
+  }>("SELECT * FROM schedule_zone_state WHERE side = ?", [valid]);
+
   return {
-    state: getScheduleState(db),
-    profiles: {
-      weekday: getPoints(db, "weekday"),
-      weekend: getPoints(db, "weekend"),
-    },
+    side: valid,
+    enabled: Boolean(row?.enabled ?? 1),
+    paused: Boolean(row?.paused ?? 0),
+    awayUntil: row?.away_until ?? null,
+    lastAppliedAt: row?.last_applied_at ?? null,
+    lastAppliedLevel: row?.last_applied_level ?? null,
+    lastAppliedProfile: row?.last_applied_profile ?? null,
+    lastAppliedPoint: row?.last_applied_point ?? null,
+  };
+}
+
+export function getAllZoneStates(db: HealthDb): Record<PodSide, ZoneScheduleState> {
+  return {
+    solo: getZoneState(db, "solo"),
+    left: getZoneState(db, "left"),
+    right: getZoneState(db, "right"),
   };
 }
 
 export function getScheduleState(db: HealthDb): ScheduleState {
   const row = db.get<{
+    mode?: string | null;
     enabled: number;
     paused: number;
     active_side: string;
@@ -52,72 +104,190 @@ export function getScheduleState(db: HealthDb): ScheduleState {
     last_applied_profile: string | null;
     last_applied_point: string | null;
   }>("SELECT * FROM schedule_state WHERE id = 1");
-  const activeSide = (row?.active_side as ScheduleState["activeSide"]) || "solo";
-  const scheduledSide =
-    (row?.scheduled_side as ScheduleState["scheduledSide"]) || activeSide;
+
+  const activeSide = (row?.active_side as PodSide) || "solo";
+  const scheduledSide = (row?.scheduled_side as PodSide) || activeSide;
+  const mode: ScheduleMode = row?.mode === "dual" ? "dual" : "solo";
+  const zones = getAllZoneStates(db);
+  const primarySide: PodSide =
+    mode === "solo" ? "solo" : scheduledSide === "solo" ? "left" : scheduledSide;
+  const primary = zones[primarySide];
+
   return {
-    enabled: Boolean(row?.enabled ?? 1),
-    paused: Boolean(row?.paused ?? 0),
+    mode,
+    enabled: primary.enabled,
+    paused: primary.paused,
     activeSide,
-    scheduledSide,
-    awayUntil: row?.away_until ?? null,
-    lastAppliedAt: row?.last_applied_at ?? null,
-    lastAppliedLevel: row?.last_applied_level ?? null,
-    lastAppliedProfile: row?.last_applied_profile ?? null,
-    lastAppliedPoint: row?.last_applied_point ?? null,
+    scheduledSide: mode === "solo" ? "solo" : primarySide,
+    awayUntil: primary.awayUntil,
+    lastAppliedAt: primary.lastAppliedAt,
+    lastAppliedLevel: primary.lastAppliedLevel,
+    lastAppliedProfile: primary.lastAppliedProfile,
+    lastAppliedPoint: primary.lastAppliedPoint,
+    zones,
   };
 }
 
-export function getPoints(db: HealthDb, profileId: ProfileId): SchedulePoint[] {
+export function activeScheduledSides(state: Pick<ScheduleState, "mode">): PodSide[] {
+  return state.mode === "dual" ? ["left", "right"] : ["solo"];
+}
+
+export function resolveDefaultScheduleSide(db: HealthDb, requestedSide?: string): PodSide {
+  if (requestedSide) return assertSide(requestedSide);
+  const state = getScheduleState(db);
+  if (state.mode === "solo") return "solo";
+  return state.scheduledSide === "right" ? "right" : "left";
+}
+
+export function getPoints(
+  db: HealthDb,
+  profileId: ProfileId,
+  side?: PodSide,
+): SchedulePoint[] {
+  const targetSide = side ? assertSide(side) : resolveDefaultScheduleSide(db);
   return db.all<SchedulePoint>(
-    "SELECT * FROM schedule_points WHERE profile_id = ? ORDER BY sort_order ASC, time ASC",
-    [profileId],
+    "SELECT * FROM schedule_points WHERE side = ? AND profile_id = ? ORDER BY sort_order ASC, time ASC",
+    [targetSide, profileId],
   );
 }
 
-export function setPaused(db: HealthDb, paused: boolean): ScheduleState {
-  db.run("UPDATE schedule_state SET paused = ? WHERE id = 1", [paused ? 1 : 0]);
+export function getSchedule(db: HealthDb, requestedSide?: string): ScheduleSnapshot {
+  const state = getScheduleState(db);
+  const side = resolveDefaultScheduleSide(db, requestedSide);
+  const allProfiles: Record<PodSide, Record<ProfileId, SchedulePoint[]>> = {
+    solo: {
+      weekday: getPoints(db, "weekday", "solo"),
+      weekend: getPoints(db, "weekend", "solo"),
+    },
+    left: {
+      weekday: getPoints(db, "weekday", "left"),
+      weekend: getPoints(db, "weekend", "left"),
+    },
+    right: {
+      weekday: getPoints(db, "weekday", "right"),
+      weekend: getPoints(db, "weekend", "right"),
+    },
+  };
+  return {
+    state,
+    mode: state.mode,
+    side,
+    zone: state.zones[side],
+    zones: state.zones,
+    profiles: allProfiles[side],
+    allProfiles,
+  };
+}
+
+function mirrorPrimaryToLegacyRow(db: HealthDb): void {
+  const state = getScheduleState(db);
+  const primarySide: PodSide =
+    state.mode === "solo" ? "solo" : state.scheduledSide === "right" ? "right" : "left";
+  const z = state.zones[primarySide];
+  db.run(
+    `UPDATE schedule_state
+     SET enabled = ?, paused = ?, away_until = ?, last_applied_at = ?, last_applied_level = ?, last_applied_profile = ?, last_applied_point = ?
+     WHERE id = 1`,
+    [
+      z.enabled ? 1 : 0,
+      z.paused ? 1 : 0,
+      z.awayUntil,
+      z.lastAppliedAt,
+      z.lastAppliedLevel,
+      z.lastAppliedProfile,
+      z.lastAppliedPoint,
+    ],
+  );
+}
+
+export function setScheduleMode(db: HealthDb, mode: ScheduleMode): ScheduleState {
+  const valid = assertMode(mode);
+  const current = getScheduleState(db);
+  const nextScheduledSide: PodSide =
+    valid === "solo"
+      ? "solo"
+      : current.scheduledSide === "right"
+        ? "right"
+        : "left";
+  db.run("UPDATE schedule_state SET mode = ?, scheduled_side = ? WHERE id = 1", [
+    valid,
+    nextScheduledSide,
+  ]);
+  mirrorPrimaryToLegacyRow(db);
   return getScheduleState(db);
 }
 
-export function setEnabled(db: HealthDb, enabled: boolean): ScheduleState {
-  db.run("UPDATE schedule_state SET enabled = ? WHERE id = 1", [enabled ? 1 : 0]);
-  return getScheduleState(db);
-}
-
-export function setActiveSide(
+export function setPaused(
   db: HealthDb,
-  side: "left" | "right" | "solo",
+  paused: boolean,
+  side?: PodSide,
 ): ScheduleState {
-  db.run("UPDATE schedule_state SET active_side = ? WHERE id = 1", [side]);
-  db.run("UPDATE pod_state SET side = ? WHERE id = 1", [side]);
+  const target = side ? assertSide(side) : resolveDefaultScheduleSide(db);
+  db.run("UPDATE schedule_zone_state SET paused = ? WHERE side = ?", [paused ? 1 : 0, target]);
+  mirrorPrimaryToLegacyRow(db);
   return getScheduleState(db);
 }
 
-export function setScheduledSide(
+export function setEnabled(
   db: HealthDb,
-  side: "left" | "right" | "solo",
+  enabled: boolean,
+  side?: PodSide,
 ): ScheduleState {
-  db.run("UPDATE schedule_state SET scheduled_side = ? WHERE id = 1", [side]);
+  const target = side ? assertSide(side) : resolveDefaultScheduleSide(db);
+  db.run("UPDATE schedule_zone_state SET enabled = ? WHERE side = ?", [enabled ? 1 : 0, target]);
+  mirrorPrimaryToLegacyRow(db);
   return getScheduleState(db);
 }
 
-export function setAwayUntil(db: HealthDb, until: string | null): ScheduleState {
-  if (until === null || until === "") {
-    db.run("UPDATE schedule_state SET away_until = NULL WHERE id = 1");
-    return getScheduleState(db);
+export function setActiveSide(db: HealthDb, side: PodSide): ScheduleState {
+  const valid = assertSide(side);
+  db.run("UPDATE schedule_state SET active_side = ? WHERE id = 1", [valid]);
+  db.run("UPDATE pod_state SET side = ? WHERE id = 1", [valid]);
+  return getScheduleState(db);
+}
+
+export function setScheduledSide(db: HealthDb, side: PodSide): ScheduleState {
+  const valid = assertSide(side);
+  if (valid === "solo") {
+    db.run("UPDATE schedule_state SET mode = 'solo', scheduled_side = 'solo' WHERE id = 1");
+  } else {
+    const other: PodSide = valid === "left" ? "right" : "left";
+    db.run("UPDATE schedule_state SET mode = 'dual', scheduled_side = ? WHERE id = 1", [valid]);
+    db.run("UPDATE schedule_zone_state SET enabled = 1 WHERE side = ?", [valid]);
+    db.run("UPDATE schedule_zone_state SET enabled = 0 WHERE side = ?", [other]);
   }
-  const ts = Date.parse(until);
-  if (Number.isNaN(ts)) {
-    throw new Error("awayUntil must be a valid ISO timestamp");
+  mirrorPrimaryToLegacyRow(db);
+  return getScheduleState(db);
+}
+
+export function setAwayUntil(
+  db: HealthDb,
+  until: string | null,
+  side?: PodSide | "all",
+): ScheduleState {
+  let normalized: string | null = null;
+  if (until !== null && until !== "") {
+    const ts = Date.parse(until);
+    if (Number.isNaN(ts)) {
+      throw new Error("awayUntil must be a valid ISO timestamp");
+    }
+    normalized = new Date(ts).toISOString();
   }
-  const normalized = new Date(ts).toISOString();
-  db.run("UPDATE schedule_state SET away_until = ? WHERE id = 1", [normalized]);
+
+  const targets: PodSide[] =
+    side === "all"
+      ? ALL_SIDES
+      : [side ? assertSide(side) : resolveDefaultScheduleSide(db)];
+
+  for (const target of targets) {
+    db.run("UPDATE schedule_zone_state SET away_until = ? WHERE side = ?", [normalized, target]);
+  }
+  mirrorPrimaryToLegacyRow(db);
   return getScheduleState(db);
 }
 
 export function isAwayActive(
-  state: Pick<ScheduleState, "awayUntil">,
+  state: Pick<ZoneScheduleState, "awayUntil">,
   at: Date = new Date(),
 ): boolean {
   if (!state.awayUntil) return false;
@@ -130,10 +300,12 @@ export function replaceProfilePoints(
   db: HealthDb,
   profileId: ProfileId,
   points: Array<{ time: string; level: number; label?: string | null }>,
+  side?: PodSide,
 ): SchedulePoint[] {
   if (!Array.isArray(points)) {
     throw new Error("Schedule points must be an array");
   }
+  const targetSide = side ? assertSide(side) : resolveDefaultScheduleSide(db);
   const normalized = points.map((point) => {
     if (!point || typeof point !== "object") {
       throw new Error("Each schedule stage must be an object");
@@ -147,24 +319,28 @@ export function replaceProfilePoints(
   });
 
   db.transaction(() => {
-    db.run("DELETE FROM schedule_points WHERE profile_id = ?", [profileId]);
+    db.run("DELETE FROM schedule_points WHERE side = ? AND profile_id = ?", [
+      targetSide,
+      profileId,
+    ]);
     normalized.forEach((point, index) => {
       db.run(
-        "INSERT INTO schedule_points (profile_id, time, level, label, sort_order) VALUES (?, ?, ?, ?, ?)",
-        [profileId, point.time, point.level, point.label, index],
+        "INSERT INTO schedule_points (side, profile_id, time, level, label, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+        [targetSide, profileId, point.time, point.level, point.label, index],
       );
     });
   });
 
-  return getPoints(db, profileId);
+  return getPoints(db, profileId, targetSide);
 }
 
-export function applyWinterWarmup(db: HealthDb): ScheduleSnapshot {
+export function applyWinterWarmup(db: HealthDb, side?: PodSide): ScheduleSnapshot {
+  const targetSide = side ? assertSide(side) : resolveDefaultScheduleSide(db);
   db.transaction(() => {
-    replaceProfilePoints(db, "weekday", winterWarmupPreset.weekday);
-    replaceProfilePoints(db, "weekend", winterWarmupPreset.weekend);
+    replaceProfilePoints(db, "weekday", winterWarmupPreset.weekday, targetSide);
+    replaceProfilePoints(db, "weekend", winterWarmupPreset.weekend, targetSide);
   });
-  return getSchedule(db);
+  return getSchedule(db, targetSide);
 }
 
 export function markApplied(
@@ -173,13 +349,16 @@ export function markApplied(
   point: string,
   level: number,
   appliedAt = new Date().toISOString(),
+  side?: PodSide,
 ): void {
+  const targetSide = side ? assertSide(side) : resolveDefaultScheduleSide(db);
   db.run(
-    `UPDATE schedule_state
+    `UPDATE schedule_zone_state
      SET last_applied_at = ?, last_applied_level = ?, last_applied_profile = ?, last_applied_point = ?
-     WHERE id = 1`,
-    [appliedAt, level, profile, point],
+     WHERE side = ?`,
+    [appliedAt, level, profile, point, targetSide],
   );
+  mirrorPrimaryToLegacyRow(db);
 }
 
 export function assertTime(time: string): void {

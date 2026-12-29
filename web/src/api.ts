@@ -25,12 +25,27 @@ export interface SchedulePoint {
   label?: string | null;
 }
 
+export type ScheduleMode = "solo" | "dual";
+
+export interface ZoneScheduleState {
+  side: PodSide;
+  enabled: boolean;
+  paused: boolean;
+  awayUntil: string | null;
+  lastAppliedAt: string | null;
+  lastAppliedLevel: number | null;
+  lastAppliedProfile: string | null;
+  lastAppliedPoint: string | null;
+}
+
 export interface ScheduleState {
+  mode: ScheduleMode;
   enabled: boolean;
   paused: boolean;
   activeSide: PodSide;
   scheduledSide: PodSide;
   awayUntil?: string | null;
+  zones?: Record<PodSide, ZoneScheduleState>;
 }
 
 export interface PodAlert {
@@ -48,13 +63,22 @@ export interface PodAlert {
 
 export interface ScheduleSnapshot {
   state: ScheduleState;
+  mode?: ScheduleMode;
+  side?: PodSide;
+  zone?: ZoneScheduleState;
+  zones?: Record<PodSide, ZoneScheduleState>;
   profiles: {
     weekday: SchedulePoint[];
     weekend: SchedulePoint[];
   };
+  allProfiles?: Record<PodSide, { weekday: SchedulePoint[]; weekend: SchedulePoint[] }>;
   currentProfile?: "weekday" | "weekend";
   activePoint?: SchedulePoint | null;
   nextPoint?: SchedulePoint | null;
+  zonePreviews?: Record<
+    PodSide,
+    { activePoint: SchedulePoint | null; nextPoint: SchedulePoint | null }
+  >;
 }
 
 export interface PodLogEntry {
@@ -255,23 +279,46 @@ export const api = {
     request<ScheduleState>("/api/pod/side", { method: "POST", body: JSON.stringify({ side }) }),
   scheduleSide: (side: PodSide) =>
     request<ScheduleState>("/api/schedule/side", { method: "POST", body: JSON.stringify({ side }) }),
+  scheduleMode: (mode: ScheduleMode) =>
+    request<ScheduleState>("/api/schedule/mode", { method: "POST", body: JSON.stringify({ mode }) }),
+  updateZone: (side: PodSide, patch: { enabled?: boolean; paused?: boolean }) =>
+    request<ScheduleState>("/api/schedule/zone", {
+      method: "POST",
+      body: JSON.stringify({ side, ...patch }),
+    }),
   podLogs: (limit = 30, signal?: AbortSignal) =>
     request<PodLogEntry[]>(`/api/pod/logs?limit=${limit}`, { signal }),
-  warmup: () => request<ScheduleSnapshot>("/api/pod/warmup", { method: "POST" }),
-  schedule: (signal?: AbortSignal) => request<ScheduleSnapshot>("/api/schedule", { signal }),
-  saveProfile: (profile: "weekday" | "weekend", points: SchedulePoint[]) =>
+  warmup: (side?: PodSide) =>
+    request<ScheduleSnapshot>("/api/pod/warmup", {
+      method: "POST",
+      body: JSON.stringify(side ? { side } : {}),
+    }),
+  schedule: (side?: PodSide, signal?: AbortSignal) =>
+    request<ScheduleSnapshot>(side ? `/api/schedule?side=${side}` : "/api/schedule", { signal }),
+  saveProfile: (profile: "weekday" | "weekend", points: SchedulePoint[], side?: PodSide) =>
     request<ScheduleSnapshot>(`/api/schedule/${profile}`, {
       method: "PUT",
-      body: JSON.stringify({ points }),
+      body: JSON.stringify(side ? { points, side } : { points }),
     }),
-  pauseSchedule: () => request<ScheduleState>("/api/schedule/pause", { method: "POST" }),
-  resumeSchedule: () => request<ScheduleState>("/api/schedule/resume", { method: "POST" }),
-  setAway: (until: string | null, powerOff = true) =>
+  pauseSchedule: (side?: PodSide) =>
+    request<ScheduleState>("/api/schedule/pause", {
+      method: "POST",
+      body: JSON.stringify(side ? { side } : {}),
+    }),
+  resumeSchedule: (side?: PodSide) =>
+    request<ScheduleState>("/api/schedule/resume", {
+      method: "POST",
+      body: JSON.stringify(side ? { side } : {}),
+    }),
+  setAway: (until: string | null, powerOff = true, side?: PodSide | "all") =>
     request<ScheduleState>("/api/schedule/away", {
       method: "POST",
-      body: JSON.stringify({ until, powerOff }),
+      body: JSON.stringify({ until, powerOff, ...(side ? { side } : {}) }),
     }),
-  clearAway: () => request<ScheduleState>("/api/schedule/away", { method: "DELETE" }),
+  clearAway: (side?: PodSide | "all") =>
+    request<ScheduleState>(side ? `/api/schedule/away?side=${side}` : "/api/schedule/away", {
+      method: "DELETE",
+    }),
   alerts: (activeOnly = true, signal?: AbortSignal) =>
     request<PodAlert[]>(`/api/alerts?active=${activeOnly ? "1" : "0"}`, { signal }),
   ackAlert: (id: number) => request<PodAlert>(`/api/alerts/${id}/ack`, { method: "POST" }),

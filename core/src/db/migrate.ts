@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { PodSide } from "../config.js";
 import { HealthDb, schemaSqlPath } from "./client.js";
 
 const DEFAULT_ITEMS = [
@@ -21,6 +22,8 @@ const WINTER_WARMUP_WEEKEND = [
   { time: "23:30", level: -30, label: "Deep-sleep cool dip" },
   { time: "07:30", level: 15, label: "Warm wake-up" },
 ];
+
+const ALL_SIDES: PodSide[] = ["solo", "left", "right"];
 
 export interface Migration {
   name: string;
@@ -81,6 +84,113 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    name: "004_dual_zone_schedules",
+    up: (db) => {
+      if (!hasColumn(db, "schedule_state", "mode")) {
+        db.exec("ALTER TABLE schedule_state ADD COLUMN mode TEXT NOT NULL DEFAULT 'solo';");
+      }
+      if (!hasColumn(db, "schedule_points", "side")) {
+        db.exec("ALTER TABLE schedule_points ADD COLUMN side TEXT NOT NULL DEFAULT 'solo';");
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS schedule_zone_state (
+          side TEXT PRIMARY KEY CHECK (side IN ('left', 'right', 'solo')),
+          enabled INTEGER NOT NULL DEFAULT 1,
+          paused INTEGER NOT NULL DEFAULT 0,
+          away_until TEXT,
+          last_applied_at TEXT,
+          last_applied_level INTEGER,
+          last_applied_profile TEXT,
+          last_applied_point TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_schedule_points_side_profile
+          ON schedule_points(side, profile_id, sort_order);
+      `);
+
+      const legacy = db.get<{
+        enabled: number;
+        paused: number;
+        scheduled_side?: string | null;
+        active_side?: string | null;
+        away_until?: string | null;
+        last_applied_at?: string | null;
+        last_applied_level?: number | null;
+        last_applied_profile?: string | null;
+        last_applied_point?: string | null;
+      }>("SELECT * FROM schedule_state WHERE id = 1");
+
+      const targetSide =
+        ((legacy?.scheduled_side || legacy?.active_side || "solo") as PodSide);
+      const migratedMode = targetSide === "solo" ? "solo" : "dual";
+      db.run("UPDATE schedule_state SET mode = ? WHERE id = 1", [migratedMode]);
+
+      for (const side of ALL_SIDES) {
+        const isPrimary = side === targetSide;
+        const enabled = isPrimary
+          ? (legacy?.enabled ?? 1)
+          : migratedMode === "dual" && (side === "left" || side === "right")
+            ? 0
+            : 1;
+        db.run(
+          `INSERT OR IGNORE INTO schedule_zone_state
+            (side, enabled, paused, away_until, last_applied_at, last_applied_level, last_applied_profile, last_applied_point)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            side,
+            enabled,
+            isPrimary ? (legacy?.paused ?? 0) : 0,
+            isPrimary ? (legacy?.away_until ?? null) : null,
+            isPrimary ? (legacy?.last_applied_at ?? null) : null,
+            isPrimary ? (legacy?.last_applied_level ?? null) : null,
+            isPrimary ? (legacy?.last_applied_profile ?? null) : null,
+            isPrimary ? (legacy?.last_applied_point ?? null) : null,
+          ],
+        );
+      }
+
+      // Ensure base schedule profiles exist before inserting default per-zone points.
+      db.run("INSERT OR IGNORE INTO schedule_profiles (id, name) VALUES (?, ?)", [
+        "weekday",
+        "Weekday",
+      ]);
+      db.run("INSERT OR IGNORE INTO schedule_profiles (id, name) VALUES (?, ?)", [
+        "weekend",
+        "Weekend",
+      ]);
+
+      // Copy existing solo points into left & right if those zones have no points yet.
+      const basePoints = db.all<{
+        profile_id: string;
+        time: string;
+        level: number;
+        label: string | null;
+        sort_order: number;
+      }>(
+        "SELECT profile_id, time, level, label, sort_order FROM schedule_points WHERE side = 'solo' ORDER BY profile_id, sort_order",
+      );
+
+      for (const side of ["left", "right"] as PodSide[]) {
+        const count = db.get<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM schedule_points WHERE side = ?",
+          [side],
+        );
+        if (!count || count.n === 0) {
+          if (basePoints.length > 0) {
+            for (const pt of basePoints) {
+              db.run(
+                "INSERT INTO schedule_points (side, profile_id, time, level, label, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+                [side, pt.profile_id, pt.time, pt.level, pt.label, pt.sort_order],
+              );
+            }
+          } else {
+            insertPoints(db, "weekday", WINTER_WARMUP_WEEKDAY, side);
+            insertPoints(db, "weekend", WINTER_WARMUP_WEEKEND, side);
+          }
+        }
+      }
+    },
+  },
 ];
 
 function backupBeforeMigration(db: HealthDb, firstPendingName: string): string | null {
@@ -139,8 +249,22 @@ function seedIfEmpty(db: HealthDb): void {
   const state = db.get<{ id: number }>("SELECT id FROM schedule_state WHERE id = 1");
   if (!state) {
     db.run(
-      "INSERT INTO schedule_state (id, enabled, paused, active_side, scheduled_side) VALUES (1, 1, 0, 'solo', 'solo')",
+      "INSERT INTO schedule_state (id, mode, enabled, paused, active_side, scheduled_side) VALUES (1, 'solo', 1, 0, 'solo', 'solo')",
     );
+  }
+  for (const side of ALL_SIDES) {
+    db.run(
+      "INSERT OR IGNORE INTO schedule_zone_state (side, enabled, paused) VALUES (?, 1, 0)",
+      [side],
+    );
+    const ptCount = db.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM schedule_points WHERE side = ?",
+      [side],
+    );
+    if (!ptCount || ptCount.n === 0) {
+      insertPoints(db, "weekday", WINTER_WARMUP_WEEKDAY, side);
+      insertPoints(db, "weekend", WINTER_WARMUP_WEEKEND, side);
+    }
   }
   const pod = db.get<{ id: number }>("SELECT id FROM pod_state WHERE id = 1");
   if (!pod) {
@@ -155,8 +279,14 @@ function seedDefaults(db: HealthDb): void {
   seedChecklist(db);
   seedSchedule(db);
   db.run(
-    "INSERT OR IGNORE INTO schedule_state (id, enabled, paused, active_side, scheduled_side) VALUES (1, 1, 0, 'solo', 'solo')",
+    "INSERT OR IGNORE INTO schedule_state (id, mode, enabled, paused, active_side, scheduled_side) VALUES (1, 'solo', 1, 0, 'solo', 'solo')",
   );
+  for (const side of ALL_SIDES) {
+    db.run(
+      "INSERT OR IGNORE INTO schedule_zone_state (side, enabled, paused) VALUES (?, 1, 0)",
+      [side],
+    );
+  }
   db.run(
     "INSERT OR IGNORE INTO pod_state (id, powered, side, level, adapter, updated_at) VALUES (1, 0, 'solo', 0, NULL, ?)",
     [new Date().toISOString()],
@@ -182,19 +312,22 @@ function seedSchedule(db: HealthDb): void {
     "weekend",
     "Weekend",
   ]);
-  insertPoints(db, "weekday", WINTER_WARMUP_WEEKDAY);
-  insertPoints(db, "weekend", WINTER_WARMUP_WEEKEND);
+  for (const side of ALL_SIDES) {
+    insertPoints(db, "weekday", WINTER_WARMUP_WEEKDAY, side);
+    insertPoints(db, "weekend", WINTER_WARMUP_WEEKEND, side);
+  }
 }
 
 function insertPoints(
   db: HealthDb,
   profileId: string,
   points: { time: string; level: number; label: string }[],
+  side: PodSide = "solo",
 ): void {
   points.forEach((point, index) => {
     db.run(
-      "INSERT INTO schedule_points (profile_id, time, level, label, sort_order) VALUES (?, ?, ?, ?, ?)",
-      [profileId, point.time, point.level, point.label, index],
+      "INSERT INTO schedule_points (side, profile_id, time, level, label, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+      [side, profileId, point.time, point.level, point.label, index],
     );
   });
 }

@@ -36,15 +36,25 @@ describe("versioned database migrations", () => {
 
     const upgraded = new HealthDb(dbPath);
     const result = migrate(upgraded);
-    expect(result.applied).toContain("002_scheduled_side");
+    expect(result.applied).toEqual([
+      "002_scheduled_side",
+      "003_away_and_alerts",
+      "004_dual_zone_schedules",
+    ]);
     expect(result.backupPath).toBeTruthy();
     expect(fs.existsSync(result.backupPath!)).toBe(true);
     expect(hasColumn(upgraded, "schedule_state", "scheduled_side")).toBe(true);
+    expect(hasColumn(upgraded, "schedule_state", "away_until")).toBe(true);
+    expect(hasColumn(upgraded, "schedule_points", "side")).toBe(true);
 
-    // Backfills scheduled_side from existing active_side.
+    // Backfills scheduled_side from existing active_side and upgrades safely to dual mode
+    // with only the previously active side ('left') enabled so the partner's side stays untouched.
     const state = getScheduleState(upgraded);
     expect(state.activeSide).toBe("left");
     expect(state.scheduledSide).toBe("left");
+    expect(state.mode).toBe("dual");
+    expect(state.zones.left.enabled).toBe(true);
+    expect(state.zones.right.enabled).toBe(false);
 
     // Re-running migrate is a no-op and does not create extra backups.
     const second = migrate(upgraded);

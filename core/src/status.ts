@@ -29,6 +29,7 @@ export interface StatusFile {
   demo: boolean;
   powered: boolean;
   side: string;
+  scheduleMode?: "solo" | "dual";
   scheduledSide?: string;
   level: number;
   targetLevel: number;

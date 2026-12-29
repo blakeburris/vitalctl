@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS schedule_profiles (
 
 CREATE TABLE IF NOT EXISTS schedule_points (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  side TEXT NOT NULL DEFAULT 'solo',
   profile_id TEXT NOT NULL,
   time TEXT NOT NULL,
   level INTEGER NOT NULL,
@@ -127,10 +128,22 @@ CREATE TABLE IF NOT EXISTS schedule_points (
 
 CREATE TABLE IF NOT EXISTS schedule_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
+  mode TEXT NOT NULL DEFAULT 'solo',
   enabled INTEGER NOT NULL DEFAULT 1,
   paused INTEGER NOT NULL DEFAULT 0,
   active_side TEXT NOT NULL DEFAULT 'solo',
   scheduled_side TEXT NOT NULL DEFAULT 'solo',
+  away_until TEXT,
+  last_applied_at TEXT,
+  last_applied_level INTEGER,
+  last_applied_profile TEXT,
+  last_applied_point TEXT
+);
+
+CREATE TABLE IF NOT EXISTS schedule_zone_state (
+  side TEXT PRIMARY KEY CHECK (side IN ('left', 'right', 'solo')),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  paused INTEGER NOT NULL DEFAULT 0,
   away_until TEXT,
   last_applied_at TEXT,
   last_applied_level INTEGER,
@@ -177,3 +190,4 @@ CREATE INDEX IF NOT EXISTS idx_journal_cycle ON journal_entries(cycle_start);
 CREATE INDEX IF NOT EXISTS idx_completions_date ON checklist_completions(date);
 CREATE INDEX IF NOT EXISTS idx_pod_logs_at ON pod_action_logs(at);
 CREATE INDEX IF NOT EXISTS idx_pod_alerts_active ON pod_alerts(acknowledged_at, resolved_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_schedule_points_side_profile ON schedule_points(side, profile_id, sort_order);
