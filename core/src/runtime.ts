@@ -4,12 +4,14 @@ import { migrate } from "./db/migrate.js";
 import { importWhoopDir } from "./db/whoop-import.js";
 import { seedDemoCompletions } from "./db/checklist.js";
 import { createAdapter, type PodAdapter } from "./adapters/index.js";
+import { PodService } from "./pod-service.js";
 import { CurveScheduler } from "./scheduler.js";
 
 export interface Runtime {
   config: VitalctlConfig;
   db: HealthDb;
   adapter: PodAdapter;
+  pod: PodService;
   scheduler: CurveScheduler;
 }
 
@@ -21,6 +23,7 @@ export async function createRuntime(config: VitalctlConfig): Promise<Runtime> {
     seedDemoCompletions(db);
   }
   const adapter = createAdapter(config);
-  const scheduler = new CurveScheduler({ db, adapter, config });
-  return { config, db, adapter, scheduler };
+  const pod = new PodService({ config, db, adapter });
+  const scheduler = new CurveScheduler({ db, adapter, config, pod });
+  return { config, db, adapter, pod, scheduler };
 }

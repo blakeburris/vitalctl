@@ -22,23 +22,85 @@ const WINTER_WARMUP_WEEKEND = [
   { time: "07:30", level: 15, label: "Warm wake-up" },
 ];
 
-export function migrate(db: HealthDb): void {
+export interface Migration {
+  name: string;
+  up: (db: HealthDb) => void;
+}
+
+export interface MigrateResult {
+  applied: string[];
+  backupPath: string | null;
+}
+
+export function hasColumn(db: HealthDb, table: string, column: string): boolean {
+  const rows = db.all<{ name: string }>(`PRAGMA table_info(${table})`);
+  return rows.some((row) => row.name === column);
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    name: "001_init",
+    up: (db) => {
+      seedDefaults(db);
+    },
+  },
+  {
+    name: "002_scheduled_side",
+    up: (db) => {
+      if (!hasColumn(db, "schedule_state", "scheduled_side")) {
+        db.exec(
+          "ALTER TABLE schedule_state ADD COLUMN scheduled_side TEXT NOT NULL DEFAULT 'solo';",
+        );
+        db.run(
+          "UPDATE schedule_state SET scheduled_side = COALESCE(NULLIF(active_side, ''), 'solo') WHERE id = 1",
+        );
+      }
+    },
+  },
+];
+
+function backupBeforeMigration(db: HealthDb, firstPendingName: string): string | null {
+  if (db.dbPath === ":memory:") return null;
+  if (!fs.existsSync(db.dbPath)) return null;
+  const stat = fs.statSync(db.dbPath);
+  if (stat.size === 0) return null;
+
+  db.checkpoint();
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const safeName = firstPendingName.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const backupPath = `${db.dbPath}.bak-${stamp}-pre-${safeName}`;
+  fs.copyFileSync(db.dbPath, backupPath);
+  return backupPath;
+}
+
+export function migrate(db: HealthDb): MigrateResult {
   const sql = fs.readFileSync(schemaSqlPath(), "utf8");
   db.exec(sql);
 
-  const applied = db.get<{ name: string }>(
-    "SELECT name FROM schema_migrations WHERE name = ?",
-    ["001_init"],
+  const existing = new Set(
+    db.all<{ name: string }>("SELECT name FROM schema_migrations").map((row) => row.name),
   );
-  if (!applied) {
-    seedDefaults(db);
-    db.run(
-      "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-      ["001_init", new Date().toISOString()],
-    );
-  } else {
-    seedIfEmpty(db);
+  const pending = MIGRATIONS.filter((migration) => !existing.has(migration.name));
+
+  let backupPath: string | null = null;
+  if (pending.length > 0 && existing.size > 0) {
+    backupPath = backupBeforeMigration(db, pending[0].name);
   }
+
+  const applied: string[] = [];
+  for (const migration of pending) {
+    db.transaction(() => {
+      migration.up(db);
+      db.run("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)", [
+        migration.name,
+        new Date().toISOString(),
+      ]);
+    });
+    applied.push(migration.name);
+  }
+
+  seedIfEmpty(db);
+  return { applied, backupPath };
 }
 
 function seedIfEmpty(db: HealthDb): void {
@@ -53,7 +115,7 @@ function seedIfEmpty(db: HealthDb): void {
   const state = db.get<{ id: number }>("SELECT id FROM schedule_state WHERE id = 1");
   if (!state) {
     db.run(
-      "INSERT INTO schedule_state (id, enabled, paused, active_side) VALUES (1, 1, 0, 'solo')",
+      "INSERT INTO schedule_state (id, enabled, paused, active_side, scheduled_side) VALUES (1, 1, 0, 'solo', 'solo')",
     );
   }
   const pod = db.get<{ id: number }>("SELECT id FROM pod_state WHERE id = 1");
@@ -69,7 +131,7 @@ function seedDefaults(db: HealthDb): void {
   seedChecklist(db);
   seedSchedule(db);
   db.run(
-    "INSERT OR IGNORE INTO schedule_state (id, enabled, paused, active_side) VALUES (1, 1, 0, 'solo')",
+    "INSERT OR IGNORE INTO schedule_state (id, enabled, paused, active_side, scheduled_side) VALUES (1, 1, 0, 'solo', 'solo')",
   );
   db.run(
     "INSERT OR IGNORE INTO pod_state (id, powered, side, level, adapter, updated_at) VALUES (1, 0, 'solo', 0, NULL, ?)",

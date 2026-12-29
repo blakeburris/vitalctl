@@ -12,14 +12,25 @@ export type SqlValue = string | number | bigint | null | Uint8Array;
 
 export class HealthDb {
   readonly db: DatabaseSyncType;
+  readonly dbPath: string;
 
   constructor(dbPath: string) {
+    this.dbPath = dbPath;
     if (dbPath !== ":memory:") {
       ensureParentDir(dbPath);
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec("PRAGMA journal_mode = WAL;");
+  }
+
+  checkpoint(): void {
+    if (this.dbPath === ":memory:") return;
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch {
+      // ignore if WAL checkpoint is not applicable
+    }
   }
 
   exec(sql: string): void {

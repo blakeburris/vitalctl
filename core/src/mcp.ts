@@ -79,7 +79,7 @@ export async function handleMcpRpc(
   }
 }
 
-export function attachMcpHttp(runtime: Runtime, pod = new PodService(runtime)) {
+export function attachMcpHttp(runtime: Runtime, pod = runtime.pod) {
   return async (req: Request, res: Response): Promise<void> => {
     if (req.method === "GET") {
       res.writeHead(200, {

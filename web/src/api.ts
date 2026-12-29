@@ -29,6 +29,7 @@ export interface ScheduleState {
   enabled: boolean;
   paused: boolean;
   activeSide: PodSide;
+  scheduledSide: PodSide;
 }
 
 export interface ScheduleSnapshot {
@@ -238,6 +239,8 @@ export const api = {
     }),
   podSide: (side: PodSide) =>
     request<ScheduleState>("/api/pod/side", { method: "POST", body: JSON.stringify({ side }) }),
+  scheduleSide: (side: PodSide) =>
+    request<ScheduleState>("/api/schedule/side", { method: "POST", body: JSON.stringify({ side }) }),
   podLogs: (limit = 30, signal?: AbortSignal) =>
     request<PodLogEntry[]>(`/api/pod/logs?limit=${limit}`, { signal }),
   warmup: () => request<ScheduleSnapshot>("/api/pod/warmup", { method: "POST" }),
